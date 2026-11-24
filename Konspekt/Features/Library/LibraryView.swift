@@ -1,0 +1,123 @@
+import SwiftUI
+
+struct LibraryView: View {
+    @ObservedObject var repository: MockNotesRepository
+    @StateObject private var viewModel = LibraryViewModel()
+    private let columns = [GridItem(.flexible(), spacing: 14, alignment: .top), GridItem(.flexible(), spacing: 14, alignment: .top)]
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                header
+                search
+                subjects
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Недавние").font(AppStyle.heading(23)).foregroundStyle(AppStyle.ink)
+                    Spacer()
+                    Text(noteCountLabel(viewModel.filteredNotes(repository.notes).count))
+                        .font(.subheadline).foregroundStyle(AppStyle.secondary)
+                }
+                let notes = viewModel.filteredNotes(repository.notes)
+                if notes.isEmpty {
+                    ContentUnavailableView.search(text: viewModel.query)
+                        .padding(.vertical, 25)
+                } else {
+                    LazyVGrid(columns: columns, spacing: 20) {
+                        ForEach(notes) { note in
+                            NavigationLink(value: note.id) { NoteCard(note: note) }.buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 20)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .confirmationDialog("Порядок конспектов", isPresented: $viewModel.showFilters) {
+            Button("Сначала новые") { viewModel.newestFirst = true }
+            Button("Сначала старые") { viewModel.newestFirst = false }
+        }
+    }
+
+    private func noteCountLabel(_ count: Int) -> String {
+        let lastTwo = count % 100
+        let last = count % 10
+        let noun: String
+        if (11...14).contains(lastTwo) { noun = "конспектов" }
+        else if last == 1 { noun = "конспект" }
+        else if (2...4).contains(last) { noun = "конспекта" }
+        else { noun = "конспектов" }
+        return "\(count) \(noun)"
+    }
+
+    private var header: some View {
+        HStack {
+            Text("Конспекты").font(AppStyle.heading(34)).foregroundStyle(AppStyle.ink)
+                .accessibilityAddTraits(.isHeader)
+            Spacer()
+            CircleIconButton(symbol: "line.3.horizontal.decrease", label: "Порядок конспектов") { viewModel.showFilters = true }
+        }
+    }
+
+    private var search: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass").foregroundStyle(AppStyle.secondary)
+            TextField("Поиск по тексту конспектов", text: $viewModel.query)
+                .font(.system(size: 16)).submitLabel(.search).accessibilityLabel("Поиск по конспектам")
+            if !viewModel.query.isEmpty {
+                Button { viewModel.query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(AppStyle.secondary) }
+                    .accessibilityLabel("Очистить поиск")
+            }
+        }.padding(.horizontal, 18).frame(height: 49).background(AppStyle.pale, in: Capsule())
+    }
+
+    private var subjects: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                subjectChip("Все", isSelected: viewModel.selectedSubject == nil) { viewModel.selectedSubject = nil }
+                ForEach(viewModel.subjects(in: repository.notes), id: \.self) { subject in
+                    subjectChip(subject, isSelected: viewModel.selectedSubject == subject) { viewModel.selectedSubject = subject }
+                }
+            }
+        }
+    }
+
+    private func subjectChip(_ title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(isSelected ? .white : AppStyle.ink)
+                .padding(.horizontal, 18).frame(height: 44)
+                .background(isSelected ? AppStyle.ink : .white, in: Capsule())
+                .overlay(Capsule().stroke(isSelected ? .clear : AppStyle.border))
+        }.accessibilityAddTraits(isSelected ? [.isSelected] : [])
+    }
+}
+
+private struct NoteCard: View {
+    let note: Note
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            NoteThumbnail().frame(height: 108)
+            Text(note.title).font(.system(size: 16, weight: .bold)).foregroundStyle(AppStyle.ink).lineLimit(2)
+            Text("\(note.subject) · \(note.pageCount) стр. · \(note.updatedLabel)")
+                .font(.system(size: 12)).foregroundStyle(AppStyle.secondary).lineLimit(2)
+        }.frame(maxWidth: .infinity, alignment: .topLeading)
+            .accessibilityElement(children: .combine)
+    }
+}
+
+struct NoteThumbnail: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            line(0.64, AppStyle.ink.opacity(0.85))
+            line(0.92, Color(hex: 0xCDD0D9))
+            line(0.80, AppStyle.yellow)
+            line(0.86, Color(hex: 0xCDD0D9))
+            line(0.56, Color(hex: 0xCDD0D9))
+            line(0.72, Color(hex: 0xCDD0D9))
+        }.padding(16).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).surface(16)
+            .accessibilityHidden(true)
+    }
+    private func line(_ factor: CGFloat, _ color: Color) -> some View {
+        GeometryReader { proxy in Capsule().fill(color).frame(width: proxy.size.width * factor, height: 4) }.frame(height: 4)
+    }
+}

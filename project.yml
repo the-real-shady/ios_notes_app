@@ -1,0 +1,46 @@
+name: Konspekt
+options:
+  bundleIdPrefix: online.nandt
+  deploymentTarget:
+    iOS: '17.0'
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: '5.0'
+    TARGETED_DEVICE_FAMILY: '1'
+    DEVELOPMENT_TEAM: ''
+targets:
+  Konspekt:
+    type: application
+    platform: iOS
+    sources:
+      - path: Konspekt
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: online.nandt.konspekt
+        PRODUCT_NAME: Konspekt
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Конспект
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+  KonspektTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [KonspektTests]
+    dependencies:
+      - target: Konspekt
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: online.nandt.konspekt.tests
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  Konspekt:
+    build:
+      targets:
+        Konspekt: all
+        KonspektTests: [test]
+    test:
+      targets: [KonspektTests]
