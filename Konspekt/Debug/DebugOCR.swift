@@ -1,0 +1,89 @@
+#if DEBUG
+import SwiftData
+import UIKit
+
+@MainActor
+enum DebugOCR {
+    static let benchmarkExampleID = UUID(uuidString: "00000000-0000-4000-8000-000000000005")!
+
+    static func logSavedScan(_ note: Note) {
+        #if targetEnvironment(simulator)
+        guard ProcessInfo.processInfo.arguments.contains("--ocr-sample") else { return }
+        print("KONSPEKT_OCR pages=\(note.pageCount) text=\(String(reflecting:note.rawText))")
+        #endif
+    }
+
+    static func shouldOpenOriginal() -> Bool {
+        ProcessInfo.processInfo.arguments.contains("--show-original")
+    }
+
+    static func runSample(into viewModel: ScanViewModel, save: () -> Void) async {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard arguments.contains("--ocr-sample"), viewModel.pages.isEmpty else { return }
+        await importSample(into: viewModel)
+        if arguments.contains("--ocr-save"), !viewModel.pages.isEmpty { save() }
+    }
+
+    static func importSample(into viewModel: ScanViewModel) async {
+        let size = CGSize(width: 1000, height: 700)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
+            UIColor.white.setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+            let text = "Ряды Фурье\n\nПериодическая функция\nКоэффициенты ряда\n\nFourier series"
+            (text as NSString).draw(in: CGRect(x: 70, y: 70, width: 860, height: 560),
+                withAttributes: [.font: UIFont.systemFont(ofSize: 56), .foregroundColor: UIColor.black])
+        }
+        await viewModel.addPages(count: 1) { _ in
+            guard let data = image.pngData() else { throw CocoaError(.fileReadCorruptFile) }
+            return data
+        }
+    }
+
+    #if targetEnvironment(simulator)
+    private struct BenchmarkExample: Decodable {
+        let id: UUID
+        let title: String
+        let pages: [Page]
+
+        struct Page: Decodable {
+            let image: String
+            let text: String
+        }
+    }
+
+    static func seedBenchmarks(in context: ModelContext, originals: URL, insert: (Note, [Data]) throws -> Note) throws {
+        guard let manifest = Bundle.main.url(forResource: "OCRBenchmarkExamples", withExtension: "json") else { return }
+        let examples = try JSONDecoder().decode([BenchmarkExample].self, from: Data(contentsOf: manifest))
+        for example in examples.reversed() {
+            try seedBenchmark(example, in: context, originals: originals, insert: insert)
+        }
+    }
+
+    private static func seedBenchmark(
+        _ example: BenchmarkExample, in context: ModelContext, originals: URL,
+        insert: (Note, [Data]) throws -> Note
+    ) throws {
+        let id = example.id
+        let descriptor = FetchDescriptor<StoredNote>(predicate: #Predicate { $0.id == id })
+        guard try context.fetchCount(descriptor) == 0 else { return }
+        let images = try example.pages.map { page in
+            guard let url = Bundle.main.url(forResource: page.image, withExtension: nil) else {
+                throw CocoaError(.fileNoSuchFile)
+            }
+            return try Data(contentsOf: url)
+        }
+        let note = Note(id: id, title: example.title, subject: "Пример OCR", pageCount: example.pages.count,
+                        updatedLabel: "", summary: [],
+                        rawText: example.pages.map(\.text).joined(separator: "\n\n"))
+        // A previous launch may have stopped between writing the image and committing the record.
+        let folder = originals.appendingPathComponent(id.uuidString)
+        if FileManager.default.fileExists(atPath: folder.path) {
+            try FileManager.default.removeItem(at: folder)
+        }
+        _ = try insert(note, images)
+    }
+    #endif
+}
+#endif

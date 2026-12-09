@@ -1,0 +1,1 @@
+Write a minimal iOS SwiftUI view named ThermalView. Import Foundation and SwiftUI. The body is a single Text that interpolates ProcessInfo.processInfo.thermalState.rawValue. No button, no state, no preview, no explanations. Output only one Swift code block, at most eight lines.

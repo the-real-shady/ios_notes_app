@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct StudyView: View {
-    @ObservedObject var repository: MockNotesRepository
+    @ObservedObject var repository: NotesRepository
     @StateObject private var viewModel = StudyViewModel()
 
     private var cards: [StudyCard] {

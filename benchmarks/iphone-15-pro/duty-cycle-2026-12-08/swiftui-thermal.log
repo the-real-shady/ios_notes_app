@@ -1,0 +1,240 @@
+Launched application with online.nandt.konspekt bundle identifier.
+Waiting for the application to terminate…
+KONSPEKT_CLI command=model-prompt
+KONSPEKT_PROMPT start model=mlx-community/Qwen3.5-2B-4bit mode=adaptive max_tokens=4096 thermal_before=1
+
+KONSPEKT_THERMAL event=start elapsed_s=9.245834371540695e-05 state=1 target_percent=75
+```swift
+import SwiftUI
+
+// MARK: - State Definitions
+
+enum ProcessInfoThermalState: String, CaseIterable {
+    case idle = "Idle"
+    case low = "Low"
+    case moderate = "Moderate"
+    case high = "High"
+    case critical = "Critical"
+
+    var description: String {
+        switch self {
+        case .idle: return "Idle"
+        case .low: return "Low"
+        case .moderate: return "Moderate"
+        case .high: return "High"
+        case .critical: return "Critical"
+        }
+    }
+}
+
+// MARK: - ViewModel
+
+class ThermalLogViewModel: ObservableObject {
+    let logEntries: [String] = []
+    private let notifier: NotificationCenter = NotificationCenter()
+
+    init() {
+        // Ключ для отслеживания изменений
+        guard let key = "ThermalLog" else { return }
+
+        // Настройка обработчика: запускаем .task при первом доступе
+        notifier.add { [weak self] in
+            guard self != self else { return }
+            self.logEntries.append("ThermalLog: Initializing...")
+        }.connect()
+
+        // Обработчик закрытия экрана
+        notifier.add(.applicationWillTerminate) { [weak self] in
+            guard let self = self else { return }
+            self.logEntries.append("ThermalLog: Application closed.")
+        }.connect()
+    }
+
+    // Обработчик уничтожения объекта
+    func deallocate() {
+        notifier.remove($0)
+    }
+}
+
+// MARK: - View Model with Task Handling
+
+class ThermalLogView: View {
+    let viewModel: ThermalLogViewModel
+
+    private let btnClear: Button = Button(action: {
+        viewModel.logEntries.append("ThermalLog: Clearing...")
+        viewModel.logEntries.removeAll()
+    })
+
+    private let textLabel: Text = Text("ThermalLog")
+
+    private let labelIdle: Text = Text("Idle")
+    private let labelLow: Text = Text("Low")
+    private let labelModerate: Text = Text("Moderate")
+    private let labelHigh: Text = Text("High")
+    private let labelCritical: Text = Text("Critical")
+
+    private let labelTime: Text = Text("Last 10 Changes")
+
+    private let textIdle: Text = Text("Idle")
+    private let textLow: Text = Text("Low")
+    private let textModerate: Text = Text("Moderate")
+    private let textHigh: Text = Text("High")
+    private let textCritical: Text = Text("Critical")
+
+    private let labelStatus: Text = Text("ThermalState")
+
+    private let statusIdle: Text = Text("Idle")
+    private let statusLow: Text = Text("Low")
+    private let statusModerate: Text = Text("Moderate")
+    private let statusHigh: Text = Text("High")
+    private let statusCritical: Text = Text("Critical")
+
+    private let textLast10: Text = Text("Last 10")
+
+    private let textLast10_1: Text = Text("1")
+    private let textLast10_2: Text = Text("2")
+    private let textLast10_3: Text = Text("3")
+    private let textLast10_4: Text = Text("4")
+    private let textLast10_5: Text = Text("5")
+    private let textLast10_6: Text = Text("6")
+    private let textLast10_7: Text = Text("7")
+    private let textLast10_8: Text = Text("8")
+    private let textLast10_9: Text = Text("9")
+    private let textLast10_10: Text = Text("10")
+
+    private let textLast10_11: Text = Text("11")
+    private let textLast10_12: Text = Text("12")
+    private let textLast10_13: Text = Text("13")
+    private let textLast10_14: Text = Text("14")
+    private let textLast10_15: Text = Text("15")
+
+    private let textLast10_16: Text = Text("16")
+    private let textLast10_17: Text = Text("17")
+    private let textLast10_18: Text = Text("18")
+    private let textLast10_19: Text = Text("19")
+    private let textLast10_20: Text = Text("20")
+
+    init(viewModel: ThermalLogViewModel = ThermalLogViewModel()) {
+        self.viewModel = viewModel
+        self._btnClear = $btnClear
+    }
+
+    var body: some View {
+        VStack(spacing: 16) {
+            // Заголовок
+            HStack(spacing: 8) {
+                textLabel
+                Text("ThermalLog")
+                .font(.title2)
+                .fontWeight(.semibold)
+                .padding(.horizontal, 16)
+            }
+
+            // Основной контент
+            VStack(alignment: .leading) {
+                // Статус
+                HStack(spacing: 8) {
+                    labelStatus
+                    Text(viewModel.logEntries.isEmpty ? "No data yet" : "Current State: ")
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
+                }
+
+                // Время последних 10 изменений
+                HStack(spacing: 8) {
+                    labelTime
+                    Text(viewModel.logEntries.last?.last10 ?? "")
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
+                }
+
+                // Список изменений (список состояний)
+                VStack(spacing: 8) {
+                    // List view
+                    List {
+                        ForEach(viewModel.logEntries, id: \.id) { entry in
+                            if entry.last10 == "ThermalLog: " {
+                                HStack(spacing: 8) {
+                                    Text(entry.last10)
+                                        .font(.subheadline)
+                                        .foregroundColor(.secondary)
+                                }
+                            } else {
+                                HStack(spacing: 8) {
+                                    Text(entry.last10)
+                                        .font(.subheadline)
+                                        .foregroundColor(.secondary)
+                                }
+                            }
+                        }
+                    }
+                    .listRowInsets(.zero)
+                }
+
+                // Кнопка очистки
+                btnClear
+            }
+        }
+        .background(Color(.systemGroupedBackground))
+        .cornerRadius(20)
+        .overlay {
+            // Анимация наведения
+            ButtonGroup(id: "ThermalLogView") {
+                Button(action: {
+                    viewModel.logEntries.append("ThermalLog: Button press")
+                    viewModel.logEntries.last10.append("ThermalLog: Button press")
+                }) {
+                    Text("Clear Log")
+                        .font(.headline)
+                }
+                .background(Color.secondarySystemBlue)
+                .foregroundColor(.white)
+                .cornerRadius(10)
+                .padding()
+            }
+        }
+    }
+}
+
+// MARK: - Entry View
+
+struct EntryView: View {
+    let viewModel: ThermalLogViewModel
+    let status: ProcessInfoThermalState
+
+    var body: some View {
+        VStack(spacing: 16) {
+            Text(status.description)
+                .font(.subheadline)
+                .fontWeight(.semibold)
+
+            Text("ThermalState")
+                .font(.subheadline)
+                .foregroundColor(.secondary)
+
+            Text("ThermalLog")
+                .font(.subheadline)
+                .foregroundColor(.secondary)
+        }
+    }
+}
+
+// MARK: - Entry View with Task Handling
+
+struct EntryViewWithTask: View {
+    let viewModel: ThermalLogViewModel
+    let status: ProcessInfoThermalState
+
+    var body: some View {
+        VStack(spacing: 16) {
+            Text(status.description)
+                .font(.subheadline)
+                .fontWeight(.semibold)
+
+            Text("ThermalState")
+                .font(.subheadline)
+                .foregroundColor(.secondary)
+
+            Text("ThermalLog")
+               ERROR: Command timeout of 100.0 seconds exceeded. Assuming command got stuck and aborting.

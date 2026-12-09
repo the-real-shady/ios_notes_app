@@ -1,0 +1,131 @@
+#if DEBUG
+import Darwin
+import Foundation
+import MLXLMCommon
+import UIKit
+
+@MainActor
+enum DebugModelRuns {
+    private static let benchmarkTokenLimit = 128
+    static func prompt(_ model: LocalModel, prompt: String, maxTokens: Int) async {
+        let runtime = MLXLocalModelRuntime()
+        let clock = ProcessInfo.processInfo
+        let restoreIdleTimer = disableIdleTimer()
+        defer { restoreIdleTimer() }
+        do {
+            try await runtime.load(model) { _ in }
+            let thermalBefore = clock.thermalState.rawValue
+            let start = clock.systemUptime
+            let logThermal: @Sendable (String) -> Void = { event in
+                let state = clock.thermalState
+                let target = Int((GPUDutyCycle.Mode.adaptive.activeFraction(at: state) * 100).rounded())
+                print("\nKONSPEKT_THERMAL event=\(event) elapsed_s=\(clock.systemUptime - start) state=\(state.rawValue) target_percent=\(target)")
+                fflush(stdout)
+            }
+            let thermalObserver = NotificationCenter.default.addObserver(
+                forName: ProcessInfo.thermalStateDidChangeNotification, object: nil, queue: .main
+            ) { _ in
+                logThermal("changed")
+            }
+            defer { NotificationCenter.default.removeObserver(thermalObserver) }
+            var answer = ""
+            var firstText: TimeInterval?
+            var completion: GenerateCompletionInfo?
+            print("KONSPEKT_PROMPT start model=\(model.id) mode=adaptive max_tokens=\(maxTokens) thermal_before=\(thermalBefore)")
+            logThermal("start")
+            let duty = try await runtime.generate(for: prompt, mode: .adaptive, maxTokens: maxTokens) { event in
+                switch event {
+                case let .chunk(text) where !text.isEmpty:
+                    if firstText == nil { firstText = clock.systemUptime - start }
+                    answer += text
+                    print(text, terminator: "")
+                    fflush(stdout)
+                case let .info(info): completion = info
+                default: break
+                }
+            }
+            logThermal("end")
+            print()
+            guard let completion, let firstText else {
+                print("KONSPEKT_PROMPT failed=no-response")
+                return
+            }
+            let targets = duty.targetChanges.map(String.init).joined(separator: ",")
+            print("KONSPEKT_PROMPT result input_tokens=\(completion.promptTokenCount) output_tokens=\(completion.generationTokenCount) stop=\(completion.stopReason) first_text_s=\(firstText) decode_tok_s=\(completion.tokensPerSecond) total_s=\(clock.systemUptime - start) target_percent=\(targets) pause_s=\(duty.pausedSeconds) pauses=\(duty.pauses) thermal_after=\(clock.thermalState.rawValue)")
+            print("KONSPEKT_PROMPT answer=\(String(reflecting: answer))")
+        } catch {
+            print("KONSPEKT_PROMPT failed=\(error.localizedDescription)")
+        }
+    }
+
+    static func benchmark(_ model: LocalModel, mode: GPUDutyCycle.Mode) async {
+        let runtime = MLXLocalModelRuntime()
+        let prompts = [
+            "Напиши связное объяснение для студента. Почему несколько измерений одной величины дают разные результаты? Опиши причины разброса, приведи пример и объясни, как представить результат в отчёте. Напиши не меньше 170 слов.",
+            String(repeating: "На лекции обсуждали погрешности измерения, проверку приборов и сравнение результатов. ", count: 100)
+                + "По тексту перечисли темы лекции и составь подробный план повторения с примерами. Напиши не меньше 170 слов."
+        ]
+        let clock = ProcessInfo.processInfo
+        let start = clock.systemUptime
+        let baseline = benchmarkMemory()
+        let restoreIdleTimer = disableIdleTimer()
+        defer { restoreIdleTimer() }
+        do {
+            print("KONSPEKT_BENCH start model=\(model.id) mode=\(mode) os=\(UIDevice.current.systemVersion) baseline_mib=\(baseline.current)")
+            try await runtime.load(model) { _ in }
+            let loaded = benchmarkMemory()
+            print("KONSPEKT_BENCH loaded prepare_s=\(clock.systemUptime - start) footprint_mib=\(loaded.current) peak_mib=\(loaded.peak)")
+            for run in 0...6 {
+                let scenario = run <= 3 ? 0 : 1
+                let thermalBefore = clock.thermalState
+                let turnStart = clock.systemUptime
+                var firstText: Double?
+                var completion: GenerateCompletionInfo?
+                var answer = ""
+                let duty = try await runtime.generate(
+                    for: prompts[scenario], mode: mode, maxTokens: benchmarkTokenLimit,
+                    instructions: "Отвечай кратко и по-русски."
+                ) { event in
+                    switch event {
+                    case let .chunk(text) where !text.isEmpty:
+                        if firstText == nil { firstText = clock.systemUptime - turnStart }
+                        answer += text
+                    case let .info(info): completion = info
+                    default: break
+                    }
+                }
+                guard let info = completion, let firstText else {
+                    print("KONSPEKT_BENCH failed=no-response run=\(run)")
+                    return
+                }
+                let total = clock.systemUptime - turnStart
+                let memory = benchmarkMemory()
+                print("KONSPEKT_BENCH run=\(run) scenario=\(scenario) first_text_s=\(firstText) engine_prompt_s=\(info.promptTime) prefill_tok_s=\(info.promptTokensPerSecond) decode_tok_s=\(info.tokensPerSecond) input_tokens=\(info.promptTokenCount) output_tokens=\(info.generationTokenCount) paced_work_s=\(duty.pacedWorkSeconds) gpu_pause_s=\(duty.pausedSeconds) gpu_pauses=\(duty.pauses) total_s=\(total) current_mib=\(memory.current) peak_mib=\(memory.peak) thermal_before=\(thermalBefore.rawValue) thermal_after=\(clock.thermalState.rawValue)")
+                if run == 1 || run == 4 { print("KONSPEKT_BENCH sample=\(String(reflecting: answer))") }
+            }
+            print("KONSPEKT_BENCH done model=\(model.id)")
+        } catch {
+            print("KONSPEKT_BENCH failed=\(error.localizedDescription)")
+        }
+    }
+
+    private static func benchmarkMemory() -> (current: Int, peak: Int) {
+        var info = task_vm_info_data_t()
+        let capacity = MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size
+        var count = mach_msg_type_number_t(capacity)
+        let status = withUnsafeMutablePointer(to: &info) { pointer in
+            pointer.withMemoryRebound(to: integer_t.self, capacity: capacity) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        guard status == KERN_SUCCESS else { return (-1, -1) }
+        return (Int(info.phys_footprint / 1_048_576), Int(info.ledger_phys_footprint_peak / 1_048_576))
+    }
+
+    private static func disableIdleTimer() -> () -> Void {
+        let previous = UIApplication.shared.isIdleTimerDisabled
+        UIApplication.shared.isIdleTimerDisabled = true
+        return { UIApplication.shared.isIdleTimerDisabled = previous }
+    }
+}
+#endif

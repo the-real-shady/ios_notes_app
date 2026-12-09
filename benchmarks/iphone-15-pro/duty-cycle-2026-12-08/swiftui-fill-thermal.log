@@ -1,0 +1,21 @@
+Launched application with online.nandt.konspekt bundle identifier.
+Waiting for the application to terminate…
+KONSPEKT_CLI command=model-prompt
+KONSPEKT_PROMPT start model=mlx-community/Qwen3.5-2B-4bit mode=adaptive max_tokens=4096 thermal_before=1
+
+KONSPEKT_THERMAL event=start elapsed_s=9.633332956582308e-05 state=1 target_percent=75
+```swift
+import Foundation
+import SwiftUI
+
+struct ThermalView: View {
+    var body: some View {
+        Text("Thermal state: ProcessInfo.processInfo.thermalState.rawValue")
+    }
+}
+```
+KONSPEKT_THERMAL event=end elapsed_s=2.3797491250006715 state=1 target_percent=75
+
+KONSPEKT_PROMPT result input_tokens=102 output_tokens=47 stop=stop first_text_s=0.6316294166754233 decode_tok_s=27.046732625097576 total_s=2.3797677499969723 target_percent=75 pause_s=0.6513880417041946 pauses=18 thermal_after=1
+KONSPEKT_PROMPT answer="```swift\nimport Foundation\nimport SwiftUI\n\nstruct ThermalView: View {\n    var body: some View {\n        Text(\"Thermal state: ProcessInfo.processInfo.thermalState.rawValue\")\n    }\n}\n```"
+ERROR: Command timeout of 40.0 seconds exceeded. Assuming command got stuck and aborting.

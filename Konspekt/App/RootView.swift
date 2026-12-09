@@ -12,9 +12,38 @@ enum AppTab: String, CaseIterable {
 }
 
 struct RootView: View {
-    @StateObject private var repository = MockNotesRepository()
+    @StateObject private var services = RootServices()
+
+    var body: some View {
+        RootContent(repository: services.repository, model: services.model,
+                    modelManager: services.modelManager, summaryQueue: services.summaryQueue)
+    }
+}
+
+@MainActor
+private final class RootServices: ObservableObject {
+    let repository: NotesRepository
+    let model: LocalModelSession
+    let modelManager: LocalModelViewModel
+    let summaryQueue: SummaryQueue
+
+    init() {
+        repository = NotesRepository()
+        model = LocalModelSession()
+        modelManager = LocalModelViewModel(model: model)
+        summaryQueue = SummaryQueue(repository: repository, model: model)
+    }
+}
+
+private struct RootContent: View {
+    @ObservedObject var repository: NotesRepository
+    @ObservedObject var model: LocalModelSession
+    let modelManager: LocalModelViewModel
+    @ObservedObject var summaryQueue: SummaryQueue
+    @Environment(\.scenePhase) private var scenePhase
     @State private var selection: AppTab = .library
     @State private var showScan = false
+    @State private var showModels = false
     @State private var path: [UUID] = []
 
     var body: some View {
@@ -23,27 +52,85 @@ struct RootView: View {
                 switch selection {
                 case .library: LibraryView(repository: repository)
                 case .study: StudyView(repository: repository)
-                case .settings: SettingsView()
+                case .settings: SettingsView(showModels: $showModels)
                 }
             }
             .background(AppStyle.background.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                AppTabBar(selection: $selection, showScan: $showScan)
+                VStack(spacing: 0) {
+                    summaryBanner
+                    AppTabBar(selection: $selection, showScan: $showScan)
+                }
             }
             .navigationDestination(for: UUID.self) { id in
-                NoteDetailView(noteID: id, repository: repository)
+                NoteDetailView(noteID: id, repository: repository, model: model,
+                               summaryQueue: summaryQueue, showModels: $showModels)
             }
         }
         .sheet(isPresented: $showScan) {
-            ScanView { pageCount in
-                let note = repository.addDemoScan(pageCount: pageCount)
+            ScanView { pages in
+                let note = try repository.addScan(pages)
+                #if DEBUG
+                DebugOCR.logSavedScan(note)
+                #endif
                 selection = .library
                 showScan = false
-                path.append(note.id)
+                path = [note.id]
             }
         }
+        .sheet(isPresented: $showModels) {
+            LocalModelSettingsView(viewModel: modelManager)
+        }
         .tint(AppStyle.blue)
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            if phase == .active { startSummaries() }
+            else { summaryQueue.pause() }
+        }
+        .onChange(of: repository.notes) { startSummaries() }
+        .onChange(of: model.canGenerate) { startSummaries() }
+        .onChange(of: summaryQueue.isRunning) { startSummaries() }
+        .onChange(of: summaryQueue.summaryErrors) { startSummaries() }
+        .alert("Хранилище конспектов", isPresented: Binding(
+            get: { repository.openError != nil },
+            set: { if !$0 { repository.openError = nil } }
+        )) {
+            Button("Закрыть", role: .cancel) {}
+        } message: {
+            Text(repository.openError ?? "")
+        }
+        #if DEBUG
+        .modifier(DebugControls(
+            repository: repository, modelManager: modelManager, selection: $selection,
+            showScan: $showScan, showModels: $showModels, path: $path
+        ))
+        #endif
+    }
+
+    @ViewBuilder
+    private var summaryBanner: some View {
+        let active = summaryQueue.activeSummary.flatMap { repository.note(id: $0.noteID) }
+        let waiting = summaryQueue.pending.filter { $0.id != active?.id }
+        if let note = active ?? waiting.first {
+            let queueCount = "В очереди: \(waiting.count)"
+            let label: String = switch (active, waiting.isEmpty) {
+            case (nil, _): queueCount
+            case (_, true): "Готовим саммари"
+            case (_, false): "Готовим саммари · \(queueCount)"
+            }
+            Button { path = [note.id] } label: {
+                Label(label, systemImage: active == nil ? "clock" : "hourglass")
+                    .font(.footnote.weight(.semibold))
+                    .lineLimit(1)
+                    .padding(10)
+                    .frame(maxWidth: .infinity)
+            }
+            .background(AppStyle.paleBlue)
+        }
+    }
+
+    private func startSummaries() {
+        if scenePhase == .active { summaryQueue.start() }
     }
 }
 

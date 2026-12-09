@@ -38,6 +38,8 @@ Pods/
 # Editor and temporary files
 .idea/
 .vscode/
+__pycache__/
+*.pyc
 *.swp
 *.swo
 *~

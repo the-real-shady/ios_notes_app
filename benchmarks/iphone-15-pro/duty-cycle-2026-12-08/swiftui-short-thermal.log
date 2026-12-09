@@ -1,0 +1,27 @@
+Launched application with online.nandt.konspekt bundle identifier.
+Waiting for the application to terminate…
+KONSPEKT_CLI command=model-prompt
+KONSPEKT_PROMPT start model=mlx-community/Qwen3.5-2B-4bit mode=adaptive max_tokens=4096 thermal_before=1
+
+KONSPEKT_THERMAL event=start elapsed_s=9.391667845193297e-05 state=1 target_percent=75
+```swift
+import SwiftUI
+
+struct ThermalView: View {
+    @State private var state = ProcessInfo.processInfo.thermalState
+
+    var body: some View {
+        Button("Refresh") {
+            state = ProcessInfo.processInfo.thermalState
+        } onEditingChanged {
+            state = ProcessInfo.processInfo.thermalState
+        }
+        Text("Raw Value: \(state)")
+    }
+}
+```
+KONSPEKT_THERMAL event=end elapsed_s=3.968436291674152 state=1 target_percent=75
+
+KONSPEKT_PROMPT result input_tokens=110 output_tokens=91 stop=stop first_text_s=0.6380952916806564 decode_tok_s=27.420961871824517 total_s=3.9684602500055917 target_percent=75 pause_s=1.0888038750272244 pauses=32 thermal_after=1
+KONSPEKT_PROMPT answer="```swift\nimport SwiftUI\n\nstruct ThermalView: View {\n    @State private var state = ProcessInfo.processInfo.thermalState\n    \n    var body: some View {\n        Button(\"Refresh\") {\n            state = ProcessInfo.processInfo.thermalState\n        } onEditingChanged {\n            state = ProcessInfo.processInfo.thermalState\n        }\n        Text(\"Raw Value: \\(state)\")\n    }\n}\n```"
+App terminated due to signal 9.

@@ -1,0 +1,7 @@
+Launched application with online.nandt.konspekt bundle identifier.
+Waiting for the application to terminate…
+KONSPEKT_CLI command=model-bench-adaptive
+KONSPEKT_BENCH start model=mlx-community/Qwen3-1.7B-4bit mode=target(percent: 50) os=26.3.1 baseline_mib=18
+KONSPEKT_BENCH loaded prepare_s=2.3395010833337437 footprint_mib=1006 peak_mib=1049
+KONSPEKT_BENCH run=0 scenario=0 first_text_s=22.3015545833332 engine_prompt_s=22.28596603870392 prefill_tok_s=4.4422575098637065 decode_tok_s=16.439601050599173 input_tokens=99 output_tokens=128 paced_work_s=4.34952470837743 gpu_pause_s=25.67694579162344 gpu_pauses=62 total_s=30.0964851250028 current_mib=1067 peak_mib=1201 thermal_before=1 thermal_after=1
+App terminated due to signal 9.

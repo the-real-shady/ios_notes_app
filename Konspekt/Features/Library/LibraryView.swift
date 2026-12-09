@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct LibraryView: View {
-    @ObservedObject var repository: MockNotesRepository
+    @ObservedObject var repository: NotesRepository
     @StateObject private var viewModel = LibraryViewModel()
     private let columns = [GridItem(.flexible(), spacing: 14, alignment: .top), GridItem(.flexible(), spacing: 14, alignment: .top)]
 
@@ -96,7 +96,18 @@ private struct NoteCard: View {
     let note: Note
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            NoteThumbnail().frame(height: 108)
+            if let url = note.originals.first, let image = UIImage(contentsOfFile: url.path) {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFit()
+                    .padding(8)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 108)
+                    .surface(16)
+                    .accessibilityHidden(true)
+            } else {
+                NoteThumbnail().frame(height: 108)
+            }
             Text(note.title).font(.system(size: 16, weight: .bold)).foregroundStyle(AppStyle.ink).lineLimit(2)
             Text("\(note.subject) · \(note.pageCount) стр. · \(note.updatedLabel)")
                 .font(.system(size: 12)).foregroundStyle(AppStyle.secondary).lineLimit(2)

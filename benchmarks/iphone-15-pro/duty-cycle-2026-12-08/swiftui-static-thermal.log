@@ -1,0 +1,26 @@
+Launched application with online.nandt.konspekt bundle identifier.
+Waiting for the application to terminate…
+KONSPEKT_CLI command=model-prompt
+KONSPEKT_PROMPT start model=mlx-community/Qwen3.5-2B-4bit mode=adaptive max_tokens=4096 thermal_before=1
+
+KONSPEKT_THERMAL event=start elapsed_s=9.525001223664731e-05 state=1 target_percent=75
+```swift
+import Foundation
+import SwiftUI
+
+struct ThermalView: View {
+    let processor: ProcessInfo = ProcessInfo()
+    let thermalState: ThermalState = processor.thermalState
+
+    let text: String = String(thermalState.rawValue)
+
+    body {
+        Text(text)
+    }
+}
+```
+KONSPEKT_THERMAL event=end elapsed_s=3.103229291678872 state=1 target_percent=75
+
+KONSPEKT_PROMPT result input_tokens=83 output_tokens=69 stop=stop first_text_s=0.5774559999990743 decode_tok_s=27.423023821495768 total_s=3.1032475833344506 target_percent=75 pause_s=0.8538441250275355 pauses=25 thermal_after=1
+KONSPEKT_PROMPT answer="```swift\nimport Foundation\nimport SwiftUI\n\nstruct ThermalView: View {\n    let processor: ProcessInfo = ProcessInfo()\n    let thermalState: ThermalState = processor.thermalState\n    \n    let text: String = String(thermalState.rawValue)\n    \n    body {\n        Text(text)\n    }\n}\n```"
+App terminated due to signal 9.

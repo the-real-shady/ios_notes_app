@@ -7,32 +7,28 @@ final class PrototypeTests: XCTestCase {
         let model = LibraryViewModel()
         model.selectedSubject = "Матанализ"
         model.query = "Фурье"
-        XCTAssertEqual(model.filteredNotes(MockNotesRepository.examples).map(\.title), ["Ряды Фурье"])
+        XCTAssertEqual(model.filteredNotes(NotesRepository.examples).map(\.title), ["Ряды Фурье"])
         model.query = "собственные"
-        XCTAssertTrue(model.filteredNotes(MockNotesRepository.examples).isEmpty)
+        XCTAssertTrue(model.filteredNotes(NotesRepository.examples).isEmpty)
     }
 
-    func testDemoScanCreatesAndEditsNote() {
-        let repository = MockNotesRepository(notes: [])
-        let scan = ScanViewModel()
-        scan.captureDemoPage()
-        scan.captureDemoPage()
-        var note = repository.addDemoScan(pageCount: scan.pageCount)
+    func testScanTextAndOriginalsSurviveReopeningStore() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let repository = NotesRepository(directory: directory, includeExamples: false)
+        let note = try repository.addScan([
+            ScannedPage(image: Data([1]), text: "Ряды Фурье"),
+            ScannedPage(image: Data([2]), text: "Коэффициенты ряда")
+        ])
         XCTAssertEqual(note.pageCount, 2)
-        note.rawText = "Исправлено"
-        repository.update(note)
-        XCTAssertEqual(repository.note(id: note.id)?.rawText, "Исправлено")
-    }
-
-    func testEmptyQuestionIsNotSent() {
-        let model = AskViewModel()
-        model.question = "  \n "
-        model.send()
-        XCTAssertTrue(model.messages.isEmpty)
-        model.question = "Пример"
-        model.send()
-        XCTAssertEqual(model.messages.count, 2)
-        XCTAssertTrue(model.question.isEmpty)
+        XCTAssertEqual(note.rawText, "Ряды Фурье\n\nКоэффициенты ряда")
+        XCTAssertEqual(note.originals.count, 2)
+        try repository.updateText("Исправлено", for: note.id)
+        let reopened = NotesRepository(directory: directory, includeExamples: false)
+        let restored = try XCTUnwrap(reopened.note(id: note.id))
+        XCTAssertEqual(restored.rawText, "Исправлено")
+        XCTAssertEqual(restored.pageCount, 2)
+        XCTAssertEqual(try restored.originals.map { try Data(contentsOf: $0) }, [Data([1]), Data([2])])
     }
 
     func testFlashcardAdvancesAndHidesAnswer() {

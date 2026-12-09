@@ -1,0 +1,10 @@
+Fill the single placeholder <VALUE> with the expression ProcessInfo.processInfo.thermalState.rawValue. Copy all other Swift lines exactly. Return one fenced Swift code block, and nothing else.
+
+import Foundation
+import SwiftUI
+
+struct ThermalView: View {
+    var body: some View {
+        Text("Thermal state: \(<VALUE>)")
+    }
+}

@@ -1,0 +1,7 @@
+Launched application with online.nandt.konspekt bundle identifier.
+Waiting for the application to terminate…
+KONSPEKT_CLI command=model-prompt
+KONSPEKT_PROMPT start model=mlx-community/Qwen3.5-2B-4bit mode=adaptive thermal_before=2
+KONSPEKT_PROMPT result input_tokens=2113 output_tokens=128 first_text_s=8.39717899999232 decode_tok_s=36.47944758603253 total_s=11.915857708328986 target_percent=50,75,100 pause_s=2.8417674166848883 pauses=11 thermal_after=0
+KONSPEKT_PROMPT answer="Вот инженерный кейс на архитектуру управления скважностью для интерактивного офлайн-приложения на SwiftUI.\n\n### 1. Точка управления (Control Point)\n\n**Триггер (Trigger):** Конец выполнения блока `prefill` (перед началом токенов) или **состояние «Критический» (Critical)**, когда пользователь нажимает отмену или уходит в фон.\n*   **Логика:** При отмене (отмена запроса или уход в фон) доступ к GPU блокируется до полного освобождения ресурсов.\n\n### 2. Форм"
+ERROR: Command timeout of 55.0 seconds exceeded. Assuming command got stuck and aborting.
