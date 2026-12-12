@@ -57,7 +57,6 @@ struct ScanView: View {
                 }
             }
         }
-        .environment(\.colorScheme, .light)
         .onChange(of: photos) { _, selected in
             guard !selected.isEmpty else { return }
             Task {

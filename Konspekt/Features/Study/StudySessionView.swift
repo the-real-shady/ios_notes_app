@@ -181,7 +181,7 @@ struct StudySessionView: View {
                     .foregroundStyle(.white)
                     .frame(maxWidth: .infinity)
                     .frame(height: 54)
-                    .background(AppStyle.blue, in: Capsule())
+                    .background(AppStyle.solidBlue, in: Capsule())
                 }
                 .buttonStyle(.plain)
             }
@@ -279,7 +279,7 @@ struct StudySessionView: View {
                             .foregroundStyle(.white)
                             .frame(maxWidth: .infinity)
                             .frame(height: 54)
-                            .background(AppStyle.blue, in: Capsule())
+                            .background(AppStyle.solidBlue, in: Capsule())
                     }
                     .buttonStyle(.plain)
                     Text("Прогресс сохранён — новые интервалы появятся в наборе.")

@@ -84,9 +84,9 @@ struct LibraryView: View {
     private func subjectChip(_ title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title).font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(isSelected ? .white : AppStyle.ink)
+                .foregroundStyle(isSelected ? AppStyle.selectionText : AppStyle.ink)
                 .padding(.horizontal, 18).frame(height: 44)
-                .background(isSelected ? AppStyle.ink : .white, in: Capsule())
+                .background(isSelected ? AppStyle.selectionFill : AppStyle.surface, in: Capsule())
                 .overlay(Capsule().stroke(isSelected ? .clear : AppStyle.border))
         }.accessibilityAddTraits(isSelected ? [.isSelected] : [])
     }
@@ -120,11 +120,11 @@ struct NoteThumbnail: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
             line(0.64, AppStyle.ink.opacity(0.85))
-            line(0.92, Color(hex: 0xCDD0D9))
+            line(0.92, AppStyle.skeleton)
             line(0.80, AppStyle.yellow)
-            line(0.86, Color(hex: 0xCDD0D9))
-            line(0.56, Color(hex: 0xCDD0D9))
-            line(0.72, Color(hex: 0xCDD0D9))
+            line(0.86, AppStyle.skeleton)
+            line(0.56, AppStyle.skeleton)
+            line(0.72, AppStyle.skeleton)
         }.padding(16).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).surface(16)
             .accessibilityHidden(true)
     }

@@ -42,7 +42,6 @@ struct LocalModelSettingsView: View {
                 }
             }
         }
-        .environment(\.colorScheme, .light)
     }
 
     private func modelCard(_ model: LocalModel) -> some View {

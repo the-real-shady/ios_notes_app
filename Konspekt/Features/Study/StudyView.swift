@@ -56,7 +56,7 @@ struct StudyView: View {
                 }
                 .padding(.horizontal, 13)
                 .frame(height: 40)
-                .background(.white, in: Capsule())
+                .background(AppStyle.surface, in: Capsule())
                 .overlay(Capsule().stroke(AppStyle.border))
                 .accessibilityLabel("Серия занятий: \(StudyFormat.days(overview.streak))")
             }
@@ -135,7 +135,7 @@ struct StudyView: View {
                             .font(.system(size: 13, weight: .bold))
                     }
                 }
-                .foregroundStyle(today == 0 ? .white.opacity(0.55) : AppStyle.ink)
+                .foregroundStyle(today == 0 ? .white.opacity(0.55) : AppStyle.heroAccentText)
                 .padding(.horizontal, 19)
                 .frame(maxWidth: .infinity)
                 .frame(height: 52)
@@ -155,9 +155,13 @@ struct StudyView: View {
         }
         .padding(20)
         .background(
-            LinearGradient(colors: [AppStyle.ink, Color(hex: 0x2B2D3B)],
+            LinearGradient(colors: [AppStyle.heroStart, AppStyle.heroEnd],
                            startPoint: .topLeading, endPoint: .bottomTrailing),
             in: RoundedRectangle(cornerRadius: 26, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 26, style: .continuous)
+                .stroke(Color.white.opacity(0.06), lineWidth: 1)
         )
     }
 
@@ -253,10 +257,10 @@ struct StudyView: View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(isSelected ? .white : AppStyle.ink)
+                .foregroundStyle(isSelected ? AppStyle.selectionText : AppStyle.ink)
                 .padding(.horizontal, 18)
                 .frame(height: 44)
-                .background(isSelected ? AppStyle.ink : .white, in: Capsule())
+                .background(isSelected ? AppStyle.selectionFill : AppStyle.surface, in: Capsule())
                 .overlay(Capsule().stroke(isSelected ? .clear : AppStyle.border))
         }
         .accessibilityAddTraits(isSelected ? [.isSelected] : [])

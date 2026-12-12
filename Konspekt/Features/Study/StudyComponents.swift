@@ -14,10 +14,10 @@ extension CardLevel {
 extension StudyGrade {
     var color: Color {
         switch self {
-        case .again: AppStyle.coral
-        case .hard: AppStyle.amber
-        case .good: AppStyle.green
-        case .easy: AppStyle.blue
+        case .again: AppStyle.solidCoral
+        case .hard: AppStyle.solidAmber
+        case .good: AppStyle.solidGreen
+        case .easy: AppStyle.solidBlue
         }
     }
 }
