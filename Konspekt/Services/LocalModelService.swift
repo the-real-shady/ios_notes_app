@@ -3,6 +3,9 @@ import MLX
 import MLXHuggingFace
 import MLXLLM
 import MLXLMCommon
+#if DEBUG
+import MLXVLM
+#endif
 import Tokenizers
 import os
 
@@ -57,6 +60,21 @@ final class MLXLocalModelRuntime: LocalModelRuntime {
         #endif
     }
 
+    #if DEBUG
+    func loadVision(_ model: LocalModel) async throws {
+        #if targetEnvironment(simulator)
+        throw LocalModelError.simulatorUnsupported
+        #else
+        guard #available(iOS 18, *) else { throw LocalModelError.unsupportedSystem }
+        let directory = try await store.download(model) { _ in }
+        try await GPUDutyCycle.waitUntilCool()
+        container = try await VLMModelFactory.shared.loadContainer(
+            from: directory, using: #huggingFaceTokenizerLoader()
+        )
+        #endif
+    }
+    #endif
+
     func respond(to prompt: String, onChunk: @escaping @MainActor (String) -> Void) async throws {
         try await generate(for: prompt) { event in
             if case let .chunk(text) = event, !text.isEmpty { onChunk(text) }
@@ -66,14 +84,17 @@ final class MLXLocalModelRuntime: LocalModelRuntime {
     @discardableResult
     func generate(
         for prompt: String,
+        images: [UserInput.Image] = [],
+        imagePixelBudget: Int? = nil,
         mode: GPUDutyCycle.Mode = .adaptive,
         maxTokens: Int = responseTokenLimit,
         instructions: String = "Отвечай по-русски.",
+        temperature: Float = 0.6,
         onEvent: @escaping @MainActor (Generation) -> Void
     ) async throws -> GPUDutyCycle.Metrics {
         guard let container else { throw LocalModelError.notLoaded }
         let dutyCycle = GPUDutyCycle(mode: mode)
-        var parameters = GenerateParameters(maxTokens: maxTokens)
+        var parameters = GenerateParameters(maxTokens: maxTokens, temperature: temperature)
         parameters.prefill.prefix = { _ in dutyCycle.beginPrefill() }
         parameters.prefill.progress = { _, _ in dutyCycle.finishWorkSlice() }
         let components = GenerationComponents().appendingLogitProcessor {
@@ -84,11 +105,12 @@ final class MLXLocalModelRuntime: LocalModelRuntime {
             instructions: instructions,
             generateParameters: parameters,
             components: components,
+            processing: .init(maxPixels: imagePixelBudget),
             additionalContext: ["enable_thinking": false]
         )
         try await MLX.Stream.withNewDefaultStream(device: .gpu) {
             do {
-                for try await event in session.streamDetails(to: prompt) {
+                for try await event in session.streamDetails(to: prompt, images: images) {
                     onEvent(event)
                 }
                 try Task.checkCancellation()

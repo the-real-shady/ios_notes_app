@@ -37,6 +37,9 @@ case "$command" in
         fi
         ;;
     model-load|model-check|model-bench|model-bench-adaptive) ;;
+    model-scan-bench)
+        [[ $# -eq 1 && -n "$1" ]] || { echo "Pass a PNG filename prefix." >&2; exit 2; }
+        ;;
     model-prompt)
         [[ $# -ge 2 && -n "$2" ]] || { echo "Pass a model ID and a prompt." >&2; exit 2; }
         ;;
@@ -45,6 +48,6 @@ esac
 
 options=(--device "$device" --terminate-existing)
 case "$command" in
-    model-load|model-check|model-bench|model-bench-adaptive|model-prompt) options+=(--console) ;;
+    model-load|model-check|model-bench|model-bench-adaptive|model-prompt|model-scan-bench) options+=(--console) ;;
 esac
 exec xcrun devicectl device process launch "${options[@]}" online.nandt.konspekt -- --konspekt "$command" "$@"
