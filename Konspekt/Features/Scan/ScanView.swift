@@ -3,6 +3,7 @@ import SwiftUI
 import VisionKit
 
 struct ScanView: View {
+    @ObservedObject var model: LocalModelSession
     var onSave: ([ScannedPage], String) throws -> Void
     @StateObject private var viewModel = ScanViewModel()
     @State private var photos: [PhotosPickerItem] = []
@@ -77,7 +78,7 @@ struct ScanView: View {
         }
         .onDisappear { importTask?.cancel() }
         .sheet(item: $editing) { page in
-            PageEditor(page: page, number: (viewModel.pages.firstIndex { $0.id == page.id } ?? 0) + 1, save: viewModel.update)
+            PageEditor(page: page, number: (viewModel.pages.firstIndex { $0.id == page.id } ?? 0) + 1, model: model, save: viewModel.update)
         }
         .onChange(of: photos) { _, selected in
             guard !selected.isEmpty else { return }
@@ -189,10 +190,15 @@ private struct PageEditor: View {
     @State var page: ScannedPage
     let number: Int
     @State private var zoom = false
+    @ObservedObject var model: LocalModelSession
     let save: (ScannedPage) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var image: CGImage?
     @State private var index = 0
+    @State private var proposal: String?
+    @State private var error: String?
+    @State private var task: Task<Void, Never>?
+
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -206,7 +212,7 @@ private struct PageEditor: View {
                             Spacer()
                             Button { move(1) } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44) }
                                 .disabled(index + 1 == page.blocks.count)
-                        }
+                        }.disabled(task != nil || proposal != nil)
                     }
                     if let image, let crop = page.blocks[index].crop(from: image) {
                         Button { zoom = true } label: {
@@ -220,6 +226,30 @@ private struct PageEditor: View {
                     Text("Текст фрагмента").font(.subheadline.bold())
                     TextEditor(text: $page.blocks[index].text)
                         .frame(minHeight: 145).padding(6).surface()
+                    if let proposal {
+                        Text("Вариант Qwen").font(.subheadline.bold())
+                        Text("Сверьте формулы и знаки с фото.").font(.footnote)
+                        Text(verbatim: proposal).textSelection(.enabled).padding(14).surface()
+                        HStack {
+                            Button("Оставить свой") { self.proposal = nil }.buttonStyle(.bordered)
+                            Button("Заменить") {
+                                page.blocks[index].text = proposal
+                                self.proposal = nil
+                            }.buttonStyle(.borderedProminent).tint(AppStyle.solidBlue)
+                        }
+                    } else if let task {
+                        HStack {
+                            ProgressView("Читаем рукопись…")
+                            Spacer()
+                            Button("Остановить") { task.cancel() }
+                        }
+                    } else {
+                        Button { recognize() } label: {
+                            Label("Прочитать через Qwen", systemImage: "text.viewfinder")
+                                .frame(maxWidth: .infinity, minHeight: 32)
+                        }.buttonStyle(.bordered).disabled(model.isBusy || image == nil)
+                        if let error { Text(error).font(.footnote).foregroundStyle(.red) }
+                    }
                 }.padding(.horizontal, 18).padding(.bottom)
             }
             .scrollDismissesKeyboard(.interactively)
@@ -235,21 +265,38 @@ private struct PageEditor: View {
                         }
                         save(page)
                         dismiss()
-                    }
+                    }.disabled(task != nil || proposal != nil)
                 }
             }
         }
         .task {
+            guard image == nil else { return }
             #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("--review-block") { index = page.blocks.count / 2 }
             #endif
             let data = page.image
             image = await Task.detached { TextRecognizer.normalizedImage(data) }.value
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("--read-block") { recognize() }
+            #endif
         }
+        .onDisappear { if !zoom { task?.cancel() } }
     }
 
     private func move(_ step: Int) {
         index += step
+        error = nil
+        proposal = nil
+    }
+
+    private func recognize() {
+        guard let image, let crop = page.blocks[index].crop(from: image) else { return }
+        error = nil
+        task = Task {
+            defer { task = nil }
+            do { proposal = try await model.transcribe(crop) }
+            catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+        }
     }
 }
 

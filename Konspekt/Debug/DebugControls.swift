@@ -28,6 +28,9 @@ struct DebugControls: ViewModifier {
               args.indices.contains(flag + 1) else { return }
         let command = args[flag + 1]
         switch command {
+        case "scan-blocks":
+            await DebugOCR.checkBlocks()
+            return
         case "controls": registerCLIClicks()
         case "library": selection = .library
         case "study": selection = .study

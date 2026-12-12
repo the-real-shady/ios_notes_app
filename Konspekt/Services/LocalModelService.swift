@@ -3,9 +3,8 @@ import MLX
 import MLXHuggingFace
 import MLXLLM
 import MLXLMCommon
-#if DEBUG
 import MLXVLM
-#endif
+import CoreImage
 import Tokenizers
 import os
 
@@ -33,7 +32,8 @@ struct LocalModel: Identifiable, Decodable, Equatable, Sendable {
 @MainActor
 protocol LocalModelRuntime {
     func load(_ model: LocalModel, progress: @escaping @Sendable (Double) -> Void) async throws
-    func respond(to prompt: String, selectionOnly: Bool, onChunk: @escaping @MainActor (String) -> Void) async throws
+    func respond(to prompt: String, summary: Bool, onChunk: @escaping @MainActor (String) -> Void) async throws
+    func transcribe(_ crop: CGImage) async throws -> String
     func loadInstalled() async throws -> LocalModel?
     func unload()
     func remove(_ model: LocalModel) async throws
@@ -43,6 +43,7 @@ protocol LocalModelRuntime {
 final class MLXLocalModelRuntime: LocalModelRuntime {
     private var container: ModelContainer?
     private let store = ModelStore()
+    private var readingImage = false
     nonisolated static let responseTokenLimit = 2_048
 
     func load(_ model: LocalModel, progress: @escaping @Sendable (Double) -> Void) async throws {
@@ -74,6 +75,7 @@ final class MLXLocalModelRuntime: LocalModelRuntime {
         #if !targetEnvironment(simulator)
         try await GPUDutyCycle.waitUntilCool()
         try Task.checkCancellation()
+        if readingImage { unload(); MLX.Memory.clearCache() }
         container = try await LLMModelFactory.shared.loadContainer(
             from: directory,
             using: #huggingFaceTokenizerLoader()
@@ -96,18 +98,22 @@ final class MLXLocalModelRuntime: LocalModelRuntime {
     }
     #endif
 
-    func respond(to prompt: String, selectionOnly: Bool, onChunk: @escaping @MainActor (String) -> Void) async throws {
+    func respond(to prompt: String, summary: Bool, onChunk: @escaping @MainActor (String) -> Void) async throws {
+        var draft = ModelDraft()
         try await generate(
             for: prompt,
-            maxTokens: selectionOnly ? 96 : Self.responseTokenLimit,
-            temperature: selectionOnly ? 0 : 0.6
+            maxTokens: summary ? 160 : Self.responseTokenLimit,
+            temperature: summary ? 0 : 0.6
         ) { event in
-            if case let .chunk(text) = event, !text.isEmpty { onChunk(text) }
+            if summary { draft.receive(event) }
+            else if case let .chunk(text) = event, !text.isEmpty { onChunk(text) }
         }
+        try Task.checkCancellation()
+        if summary { onChunk(try draft.finishedText()) }
     }
 
     @discardableResult
-    func generate(
+    func generate<T: GenerationTransformer>(
         for prompt: String,
         images: [UserInput.Image] = [],
         imagePixelBudget: Int? = nil,
@@ -115,8 +121,9 @@ final class MLXLocalModelRuntime: LocalModelRuntime {
         maxTokens: Int = responseTokenLimit,
         instructions: String = "Отвечай по-русски.",
         temperature: Float = 0.6,
+        transformer: T = TextGenerationTransformer(),
         onEvent: @escaping @MainActor (Generation) -> Void
-    ) async throws -> GPUDutyCycle.Metrics {
+    ) async throws -> GPUDutyCycle.Metrics where T.Handler.Output == Generation {
         guard let container else { throw LocalModelError.notLoaded }
         let dutyCycle = GPUDutyCycle(mode: mode)
         var parameters = GenerateParameters(maxTokens: maxTokens, temperature: temperature)
@@ -135,7 +142,7 @@ final class MLXLocalModelRuntime: LocalModelRuntime {
         )
         try await MLX.Stream.withNewDefaultStream(device: .gpu) {
             do {
-                for try await event in session.streamDetails(to: prompt, images: images) {
+                for try await event in session.observe(to: prompt, images: images, using: transformer) {
                     onEvent(event)
                 }
                 try Task.checkCancellation()
@@ -147,7 +154,48 @@ final class MLXLocalModelRuntime: LocalModelRuntime {
         return dutyCycle.metrics
     }
 
-    func unload() { container = nil }
+    func transcribe(_ crop: CGImage) async throws -> String {
+        #if targetEnvironment(simulator)
+        throw LocalModelError.simulatorUnsupported
+        #else
+        guard #available(iOS 18, *) else { throw LocalModelError.unsupportedSystem }
+        if !readingImage || container == nil {
+            guard let model = LocalModel.available.first(where: { $0.id == "mlx-community/Qwen3.5-2B-4bit" }),
+                  let directory = try await store.installedDirectory(for: model) else {
+                throw LocalModelError.visionMissing
+            }
+            container = nil
+            MLX.Memory.clearCache()
+            try await GPUDutyCycle.waitUntilCool()
+            container = try await VLMModelFactory.shared.loadContainer(
+                from: directory, using: #huggingFaceTokenizerLoader()
+            )
+            readingImage = true
+        }
+        let scan = ScanGeneration()
+        var draft = ModelDraft()
+        let prompt = "Перепиши только видимые строки с фото. Формулы пиши обычными символами Unicode, без LaTeX. Пропуски обозначь знаком ?. Закончи на последней видимой строке."
+        try await generate(
+            for: prompt,
+            images: [.ciImage(CIImage(cgImage: crop))], imagePixelBudget: 1_003_520,
+            maxTokens: 768, transformer: scan
+        ) { event in
+            draft.receive(event)
+            #if DEBUG
+            if case .info(let info) = event {
+                print("SCAN_STOP", info.stopReason, info.generationTokenCount, "period", scan.period.withLock { $0 })
+            }
+            #endif
+        }
+        try Task.checkCancellation()
+        return try draft.finishedText(loopPeriod: scan.period.withLock { $0 })
+        #endif
+    }
+
+    func unload() {
+        container = nil
+        readingImage = false
+    }
     func remove(_ model: LocalModel) async throws {
         container = nil
         try await store.remove(model)
@@ -298,7 +346,27 @@ private struct DecodePacer: LogitProcessor {
     func didSample(token: MLXArray) {}
 }
 
+struct ModelDraft {
+    private(set) var text = ""
+    var stop: GenerateStopReason?
+
+    mutating func receive(_ event: Generation) {
+        switch event {
+        case .chunk(let value): text += value
+        case .info(let info): stop = info.stopReason
+        default: break
+        }
+    }
+
+    func finishedText(loopPeriod: Int = 0) throws -> String {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard stop == .stop, loopPeriod == 0, !value.isEmpty else { throw LocalModelError.incomplete }
+        return value
+    }
+}
+
 enum LocalModelError: LocalizedError {
+    case visionMissing, incomplete
     case notLoaded
     case busy
     case simulatorUnsupported
@@ -306,6 +374,8 @@ enum LocalModelError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
+        case .visionMissing: "Для рукописи загрузите Qwen3.5 2B в настройках."
+        case .incomplete: "Qwen не дочитал фрагмент. Текст оставлен без изменений. Можно поправить его по фото."
         case .notLoaded: "Сначала загрузите модель."
         case .busy: "Модель уже выполняет задачу."
         // libc++ Hardening assertion __s != nullptr failed:
@@ -313,5 +383,77 @@ enum LocalModelError: LocalizedError {
         case .simulatorUnsupported: "MLX не работает в симуляторе. Запустите приложение на iPhone."
         case .unsupportedSystem: "Для модели пока нужна iOS 18 или новее."
         }
+    }
+}
+
+struct TokenLoop {
+    private var tokens: [Int] = []
+
+    mutating func append(_ token: Int) -> Int? {
+        tokens.append(token)
+        if tokens.count > 128 { tokens.removeFirst() }
+        for period in 1...32 {
+            let length = period * max(4, (24 + period - 1) / period)
+            guard tokens.count >= length else { continue }
+            let tail = tokens.suffix(length)
+            if tail.dropFirst(period).elementsEqual(tail.dropLast(period)) {
+                return period
+            }
+        }
+        return nil
+    }
+}
+
+struct ScanGeneration: GenerationTransformer {
+    let period = OSAllocatedUnfairLock(initialState: 0)
+
+    func configure(_ parameters: inout GenerateParameters) {
+        parameters.temperature = 0.7
+        parameters.topP = 0.8
+        parameters.topK = 20
+        parameters.minP = 0
+        parameters.repetitionPenalty = nil
+        parameters.presencePenalty = 1.0
+        parameters.presenceContextSize = 64
+        parameters.seed = 42
+    }
+
+    func makeHandler(wrapping base: TextToolTokenLoopHandler) -> Handler {
+        Handler(base: base, period: period)
+    }
+
+    struct Handler: TokenLoopHandler {
+        var base: TextToolTokenLoopHandler
+        let period: OSAllocatedUnfairLock<Int>
+        var loop = TokenLoop()
+
+        var canEndForSteering: Bool { base.canEndForSteering }
+        var receivesStopTokens: Bool { base.receivesStopTokens }
+        var additionalStopTokenIDs: Set<Int> { base.additionalStopTokenIDs }
+
+        mutating func onToken(
+            _ token: Int, logProbabilities: DeferredTokenLogProbabilities?,
+            emit: (sending Generation) -> Bool
+        ) -> TokenLoopDisposition {
+            let result = base.onToken(token, logProbabilities: logProbabilities, emit: emit)
+            if case .more = result, let size = loop.append(token) {
+                period.withLock { $0 = size }
+                return .stop
+            }
+            return result
+        }
+
+        mutating func onStopToken(
+            _ token: Int, logProbabilities: DeferredTokenLogProbabilities?,
+            emit: (sending Generation) -> Bool
+        ) -> TokenLoopDisposition {
+            base.onStopToken(token, logProbabilities: logProbabilities, emit: emit)
+        }
+
+        mutating func onGenerationEnd(emit: (sending Generation) -> Bool) -> TokenLoopDisposition {
+            base.onGenerationEnd(emit: emit)
+        }
+
+        func infoEvent(_ info: GenerateCompletionInfo) -> Generation { base.infoEvent(info) }
     }
 }

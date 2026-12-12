@@ -11,7 +11,33 @@ enum DebugOCR {
         return URL.temporaryDirectory.appendingPathComponent("PhotoE2E")
     }
 
+    static func checkBlocks() async {
+        let session = LocalModelSession()
+        let root = URL.documentsDirectory.appendingPathComponent("HybridMSU")
+        let idle = UIApplication.shared.isIdleTimerDisabled
+        UIApplication.shared.isIdleTimerDisabled = true
+        defer { UIApplication.shared.isIdleTimerDisabled = idle }
+        for n in 1...6 {
+            do {
+                let start = ProcessInfo.processInfo.systemUptime
+                let data = try Data(contentsOf: root.appendingPathComponent("Страница-0\(n).png"))
+                let blocks = try await TextRecognizer.blocks(data)
+                let i = blocks.count / 2
+                guard !blocks.isEmpty, let image = TextRecognizer.normalizedImage(data),
+                      let crop = blocks[i].crop(from: image) else { print("EMPTY", n); continue }
+                print("VISION", n, blocks.count, i, blocks[i].bounds, String(reflecting: blocks[i].text))
+                fflush(stdout)
+                let answer = try await session.transcribe(crop)
+                print("TRANSCRIPT", n, ProcessInfo.processInfo.systemUptime - start, String(reflecting: answer))
+            } catch { print("BLOCK_ERROR", n, error.localizedDescription) }
+            fflush(stdout)
+        }
+        print("BLOCKS_DONE")
+        fflush(stdout)
+    }
+
     static func logSavedScan(_ note: Note) {
+        if testDirectory != nil { print("OCR", note.rawText); fflush(stdout) }
         #if targetEnvironment(simulator)
         guard ProcessInfo.processInfo.arguments.contains("--ocr-sample") else { return }
         print("KONSPEKT_OCR pages=\(note.pageCount) text=\(String(reflecting:note.rawText))")
@@ -26,6 +52,34 @@ enum DebugOCR {
         let arguments = ProcessInfo.processInfo.arguments
         guard viewModel.pages.isEmpty else { return }
         if testDirectory != nil {
+            if arguments.contains("--printed") {
+                let text = """
+                § 2. Знакопостоянные ряды
+                Рассмотрим ряд с неотрицательными членами.
+                Конечное число первых членов не влияет на сходимость.
+                Частичные суммы такого ряда не убывают.
+                Для сходимости ряда необходимо и достаточно, чтобы
+                его частичные суммы были ограничены сверху.
+                S = a + b + c
+                """
+                let format = UIGraphicsImageRendererFormat()
+                format.scale = 1
+                let image = UIGraphicsImageRenderer(size: CGSize(width: 1450, height: 600), format: format).image { ctx in
+                    UIColor.white.setFill()
+                    ctx.fill(CGRect(x: 0, y: 0, width: 1450, height: 600))
+                    (text as NSString).draw(at: CGPoint(x: 35, y: 35), withAttributes: [.font: UIFont.systemFont(ofSize: 44), .foregroundColor: UIColor.black])
+                }
+                await viewModel.addPages(count: 1) { _ in image.pngData() ?? Data() }
+                if arguments.contains("--ocr-save"), !viewModel.pages.isEmpty { save() }
+                return
+            }
+            if arguments.contains("--msu") {
+                await viewModel.addPages(count: 1) { _ in
+                    try Data(contentsOf: URL.documentsDirectory.appendingPathComponent("HybridMSU/Страница-04.png"))
+                }
+                if arguments.contains("--ocr-save"), !viewModel.pages.isEmpty { save() }
+                return
+            }
             let samples = arguments.contains("--two-pages")
                 ? ["OCRBenchmark-ru-lecture-clean", "OCRBenchmark-ru-data-clean"]
                 : ["OCRBenchmark-ru-lecture-clean"]
