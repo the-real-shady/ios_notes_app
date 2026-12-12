@@ -33,7 +33,7 @@ struct LocalModel: Identifiable, Decodable, Equatable, Sendable {
 protocol LocalModelRuntime {
     func load(_ model: LocalModel, progress: @escaping @Sendable (Double) -> Void) async throws
     func respond(to prompt: String, summary: Bool, onChunk: @escaping @MainActor (String) -> Void) async throws
-    func transcribe(_ crop: CGImage) async throws -> String
+    func transcribe(_ crop: CGImage, draftText: String) async throws -> String
     func loadInstalled() async throws -> LocalModel?
     func unload()
     func remove(_ model: LocalModel) async throws
@@ -43,7 +43,7 @@ protocol LocalModelRuntime {
 final class MLXLocalModelRuntime: LocalModelRuntime {
     private var container: ModelContainer?
     private let store = ModelStore()
-    private var readingImage = false
+    private var visionModel: LocalModel?
     nonisolated static let responseTokenLimit = 2_048
 
     func load(_ model: LocalModel, progress: @escaping @Sendable (Double) -> Void) async throws {
@@ -52,7 +52,7 @@ final class MLXLocalModelRuntime: LocalModelRuntime {
         #else
         // MLX 0.33 still includes Metal code known to abort on iOS 17.
         guard #available(iOS 18, *) else { throw LocalModelError.unsupportedSystem }
-        container = nil
+        unload()
         let directory = try await store.download(model, progress: progress)
         try await loadTextModel(from: directory)
         #endif
@@ -61,6 +61,8 @@ final class MLXLocalModelRuntime: LocalModelRuntime {
     func loadInstalled() async throws -> LocalModel? {
         #if !targetEnvironment(simulator)
         guard #available(iOS 18, *) else { return nil }
+        // Qwen accepts text-only input in the same container used for images.
+        if let visionModel, container != nil { return visionModel }
         for model in LocalModel.available {
             if let directory = try await store.installedDirectory(for: model) {
                 try await loadTextModel(from: directory)
@@ -75,7 +77,7 @@ final class MLXLocalModelRuntime: LocalModelRuntime {
         #if !targetEnvironment(simulator)
         try await GPUDutyCycle.waitUntilCool()
         try Task.checkCancellation()
-        if readingImage { unload(); MLX.Memory.clearCache() }
+        if visionModel != nil { unload(); MLX.Memory.clearCache() }
         container = try await LLMModelFactory.shared.loadContainer(
             from: directory,
             using: #huggingFaceTokenizerLoader()
@@ -154,12 +156,12 @@ final class MLXLocalModelRuntime: LocalModelRuntime {
         return dutyCycle.metrics
     }
 
-    func transcribe(_ crop: CGImage) async throws -> String {
+    func transcribe(_ crop: CGImage, draftText: String) async throws -> String {
         #if targetEnvironment(simulator)
         throw LocalModelError.simulatorUnsupported
         #else
         guard #available(iOS 18, *) else { throw LocalModelError.unsupportedSystem }
-        if !readingImage || container == nil {
+        if visionModel == nil || container == nil {
             guard let model = LocalModel.available.first(where: { $0.id == "mlx-community/Qwen3.5-2B-4bit" }),
                   let directory = try await store.installedDirectory(for: model) else {
                 throw LocalModelError.visionMissing
@@ -170,11 +172,12 @@ final class MLXLocalModelRuntime: LocalModelRuntime {
             container = try await VLMModelFactory.shared.loadContainer(
                 from: directory, using: #huggingFaceTokenizerLoader()
             )
-            readingImage = true
+            visionModel = model
         }
+        try Task.checkCancellation()
         let scan = ScanGeneration()
         var draft = ModelDraft()
-        let prompt = "Перепиши только видимые строки с фото. Формулы пиши обычными символами Unicode, без LaTeX. Пропуски обозначь знаком ?. Закончи на последней видимой строке."
+        let prompt = ScanPrompt.make(draftText)
         try await generate(
             for: prompt,
             images: [.ciImage(CIImage(cgImage: crop))], imagePixelBudget: 1_003_520,
@@ -188,16 +191,18 @@ final class MLXLocalModelRuntime: LocalModelRuntime {
             #endif
         }
         try Task.checkCancellation()
-        return try draft.finishedText(loopPeriod: scan.period.withLock { $0 })
+        let answer = try draft.finishedText(loopPeriod: scan.period.withLock { $0 })
+        guard !ScanPrompt.containsInstruction(answer) else { throw LocalModelError.incomplete }
+        return answer
         #endif
     }
 
     func unload() {
         container = nil
-        readingImage = false
+        visionModel = nil
     }
     func remove(_ model: LocalModel) async throws {
-        container = nil
+        unload()
         try await store.remove(model)
     }
 }
@@ -401,6 +406,27 @@ struct TokenLoop {
             }
         }
         return nil
+    }
+}
+
+enum ScanPrompt {
+    private static let correction = "Сверь черновик OCR с фото. Сохрани верные слова и исправь только видимые ошибки. Передай все знаки, степени и индексы. Неразборчивое обозначь ?. Не дополняй запись. Выведи только транскрипцию по строкам. Черновик OCR:\n"
+
+    static func make(_ text: String) -> String {
+        let source = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !source.isEmpty { return correction + source }
+        return """
+            Дословно перепиши рукописный конспект на русском языке.
+            Каждую строку начни с новой строки. Сохрани заголовок, нумерацию и знаки неравенств.
+            Формулы запиши в одну строку символами ∑, ∞, ≥, ≤, ⇒. Неразборчивое обозначь ?.
+            Не решай задачу и не продолжай доказательство. Выведи только то, что видно на фото.
+            """
+    }
+
+    static func containsInstruction(_ text: String) -> Bool {
+        text.localizedCaseInsensitiveContains("Черновик OCR:") ||
+        text.localizedCaseInsensitiveContains("Сохрани верные слова и исправь только видимые ошибки") ||
+        text.localizedCaseInsensitiveContains("Дословно перепиши рукописный конспект на русском языке")
     }
 }
 

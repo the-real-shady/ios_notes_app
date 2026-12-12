@@ -61,7 +61,7 @@ private struct RootContent: View {
         NavigationStack(path: $path) {
             Group {
                 switch selection {
-                case .library: LibraryView(repository: repository)
+                case .library: LibraryView(repository: repository, model: model) { id in path.append(id) }
                 case .study: StudyView(study: study)
                 case .settings: SettingsView(showModels: $showModels)
                 }
@@ -105,8 +105,8 @@ private struct RootContent: View {
             if phase == .active { startSummaries() }
             else { summaryQueue.pause() }
         }
-        .task(id: scenePhase == .active && !summaryQueue.pending.isEmpty) {
-            guard scenePhase == .active, !summaryQueue.pending.isEmpty else { return }
+        .task(id: shouldRestoreModel) {
+            guard shouldRestoreModel else { return }
             await model.restoreInstalled()
             startSummaries()
         }
@@ -152,6 +152,10 @@ private struct RootContent: View {
             }
             .background(AppStyle.paleBlue)
         }
+    }
+
+    private var shouldRestoreModel: Bool {
+        scenePhase == .active && !summaryQueue.pending.isEmpty && !model.isGenerating && model.state == .idle
     }
 
     private func startSummaries() {

@@ -6,6 +6,71 @@ import XCTest
 
 @MainActor
 final class LocalModelTests: XCTestCase {
+    func testCorrectionPromptUsesOnlyCurrentDraft() {
+        let prompt = ScanPrompt.make("  Признаки сравнения\nan 200.\n")
+        XCTAssertTrue(prompt.hasSuffix("Черновик OCR:\nПризнаки сравнения\nan 200."))
+        XCTAssertTrue(ScanPrompt.containsInstruction(prompt))
+        XCTAssertFalse(ScanPrompt.containsInstruction("Признаки сравнения"))
+        XCTAssertFalse(ScanPrompt.make(" \n").contains("Черновик OCR"))
+    }
+
+    func testRenameKeepsSummaryAndFormulaPages() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let repo = NotesRepository(directory: directory, includeExamples: false)
+        let note = try repo.addScan([ScannedPage(image: Data([1]), text: "Введение"),
+                                     ScannedPage(image: Data([2]), text: "a ≥ 0")])
+        try repo.saveSummary(["Вывод"], for: note.id, source: note.rawText)
+        try repo.updateText(note.rawText, for: note.id, title: " Ряды ")
+        let reopened = NotesRepository(directory: directory, includeExamples: false)
+        let saved = try XCTUnwrap(reopened.note(id: note.id))
+        XCTAssertEqual(saved.title, "Ряды")
+        XCTAssertEqual(saved.summary, ["Вывод"])
+        XCTAssertFalse(saved.needsSummary)
+        XCTAssertEqual(saved.formulas.first?.page, 2)
+        XCTAssertEqual(saved.rawText, note.rawText)
+        try reopened.updateText("Новый текст", for: note.id, title: "   ")
+        XCTAssertEqual(reopened.note(id: note.id)?.title, "Ряды")
+        XCTAssertEqual(reopened.note(id: note.id)?.needsSummary, true)
+    }
+
+    func testReviewPreservesUnselectedLines() {
+        let text = "Заголовок\nошибка\nошибка\nВывод"
+        var review = FragmentReview(text: text, proposal: "Другое название\n\n  a ≥ 0  \nЛишний вывод")
+        XCTAssertEqual(review.result, text)
+        XCTAssertEqual(review.alternatives, ["Другое название", "a ≥ 0", "Лишний вывод"])
+        review.replace(2, with: review.alternatives[1])
+        review.replace(1, with: "")
+        XCTAssertEqual(review.result, "Заголовок\na ≥ 0\nВывод")
+        review.replace(1, with: "ошибка")
+        review.replace(2, with: "ошибка")
+        XCTAssertTrue(review.changes.isEmpty)
+        XCTAssertEqual(review.result, text)
+    }
+
+    func testFormulaKeepsInequalities() {
+        XCTAssertEqual(FragmentReview.formula(in: "ошибка [bn ≥ an ≥ 0] (1)"), "bn ≥ an ≥ 0")
+        XCTAssertNil(FragmentReview.formula(in: "[1] См. ниже"))
+        XCTAssertNil(FragmentReview.formula(in: "[a ≥ 1] [b > 2]"))
+        XCTAssertNil(FragmentReview.formula(in: "[a > 0"))
+        XCTAssertEqual(FragmentReview.formula(in: "пр-к | bn ≥ an ≥ 0. ∀n ∈ N. (1)"), "bn ≥ an ≥ 0")
+        XCTAssertNil(FragmentReview.formula(in: "|a| ≥ 0"))
+        XCTAssertNil(FragmentReview.formula(in: "слово | текст"))
+    }
+
+    func testScanTitles() throws {
+        let noisy = ScannedPage(image: Data(), text: "wen\n32. Знакоположительные рады\nВведение\n" + String(repeating: "ошибка\n", count: 10))
+        let lecture = ScannedPage(image: Data(), text: "Числовые ряды\nРассмотрим пример.")
+        XCTAssertEqual(ScannedPage.suggestedTitle(for: [noisy]), "Новый конспект")
+        XCTAssertEqual(ScannedPage.suggestedTitle(for: [lecture]), "Числовые ряды")
+        XCTAssertEqual(ScannedPage.suggestedTitle(for: [ScannedPage(image: Data(), text: "wen\nРяды Фурье")]), "Ряды Фурье")
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let repository = NotesRepository(directory: directory, includeExamples: false)
+        XCTAssertEqual(try repository.addScan([noisy]).title, "Новый конспект")
+        XCTAssertEqual(try repository.addScan([noisy], title: "МГУ").title, "МГУ")
+    }
+
     func testDraftRejectsPartialText() throws {
         var draft = ModelDraft()
         draft.receive(.chunk("Незаконченная формула"))
@@ -40,6 +105,32 @@ final class LocalModelTests: XCTestCase {
         XCTAssertEqual(runtime.prompts.count, 1)
         XCTAssertEqual(repository.note(id: note.id)?.summary, lines)
         XCTAssertTrue(queue.summaryErrors.isEmpty)
+    }
+
+    func testReadingOrderPreservesHeadingAboveFormula() {
+        let lines = [
+            ScanBlock(text: "Коши", bounds: CGRect(x: 0.29, y: 0.27, width: 0.1, height: 0.027)),
+            ScanBlock(text: "1.5. Критерий", bounds: CGRect(x: 0.12, y: 0.27, width: 0.16, height: 0.025)),
+            ScanBlock(text: "S = 0", bounds: CGRect(x: 0.3, y: 0.24, width: 0.2, height: 0.02)),
+            ScanBlock(text: "Предыдущая запись", bounds: CGRect(x: 0.1, y: 0.31, width: 0.5, height: 0.02))
+        ]
+        let rows = TextRecognizer.readingOrder(lines)
+        XCTAssertEqual(rows.map(\.text), ["Предыдущая запись", "1.5. Критерий Коши", "S = 0"])
+        XCTAssertEqual(TextRecognizer.group(rows).map(\.text), ["Предыдущая запись", "1.5. Критерий Коши\nS = 0"])
+    }
+
+    func testHandwritingBandsShareSmallGapsAndStayInsidePage() {
+        let input = [
+            ScanBlock(text: "А", bounds: CGRect(x: 0, y: 0.6, width: 1, height: 0.39)),
+            ScanBlock(text: "Б", bounds: CGRect(x: 0, y: 0.02, width: 1, height: 0.54))
+        ]
+        let bands = TextRecognizer.coverGaps(input)
+        XCTAssertEqual(bands.map(\.text), ["А", "Б"])
+        XCTAssertEqual(bands[0].bounds.maxY, 1, accuracy: 0.0001)
+        XCTAssertEqual(bands[0].bounds.minY, 0.58, accuracy: 0.0001)
+        XCTAssertEqual(bands[1].bounds.maxY, 0.58, accuracy: 0.0001)
+        XCTAssertEqual(bands[1].bounds.minY, 0, accuracy: 0.0001)
+        XCTAssertTrue(TextRecognizer.coverGaps([]).isEmpty)
     }
 
     func testEditingOneBlockPreservesOtherBlocks() {
@@ -266,12 +357,25 @@ final class LocalModelTests: XCTestCase {
         }
         await scan.addPages(count: images.count) { images[$0] }
         XCTAssertEqual(scan.pages.count, 2)
+        XCTAssertEqual(scan.pendingCount, 2)
+        XCTAssertTrue(scan.pages.allSatisfy { $0.text.isEmpty })
+        let ids = scan.pages.map(\.id)
+        await scan.recognizePages()
+        XCTAssertEqual(scan.pages.map(\.id), ids)
+        XCTAssertEqual(scan.pendingCount, 0)
         XCTAssertTrue(scan.pages.first?.text.contains("Фурье") == true)
         XCTAssertTrue(scan.pages.last?.text.contains("23") == true)
         scan.move(1, by: -1)
         var page = try XCTUnwrap(scan.pages.first)
         page.text = "Замеры\nПервый замер: 18 секунд.\nВторой замер: 21 секунда."
         scan.update(page)
+        await scan.addPages(count: 1) { _ in images[0] }
+        XCTAssertEqual(scan.pendingCount, 1)
+        await scan.recognizePages()
+        XCTAssertEqual(scan.pages.first?.text, page.text)
+        let extra = try XCTUnwrap(scan.pages.last)
+        XCTAssertTrue(extra.text.contains("Фурье"))
+        scan.remove(extra)
         let repository = NotesRepository(directory: directory, includeExamples: false)
         let note = try repository.addScan(scan.pages, title: "  Лекция  ")
         let model = LocalModelSession(runtime: FakeModelRuntime())
@@ -293,7 +397,14 @@ final class LocalModelTests: XCTestCase {
         let lines = ["Сумма ряда конечна.", "Частичные суммы ограничены.", "Ряд сходится."]
         XCTAssertEqual(ScanText.select(lines, matching: "Частичные суммы растут."), [lines[1]])
         XCTAssertEqual(ScanText.select(lines, matching: ""), Set(lines))
+        let comparison = ["Рассмотрим два ряда.", "Если больший ряд сходится, то меньший тоже сходится.",
+                          "Если меньший ряд расходится, то больший расходится."]
+        XCTAssertTrue(ScanText.select(comparison, matching: comparison[1]).contains(comparison[2]))
+        XCTAssertEqual(ScanText.select(comparison, matching: comparison.joined(separator: " ")), Set(comparison.dropFirst()))
         XCTAssertEqual(ScanText.lines("Для сходимости достаточно,\nчтобы суммы были ограничены."), ["Для сходимости достаточно, чтобы суммы были ограничены."])
+        let criterion = ScanText.lines("Для сходимости необходимо и достаточно,\nчтобы суммы были ограничены.")
+        XCTAssertEqual(criterion, ["Для сходимости необходимо и достаточно, чтобы суммы были ограничены."])
+        XCTAssertEqual(criterion.first.map(ScanText.kind), .fact)
         XCTAssertEqual(ScanText.kind("§ 2. Ряды"), .heading)
         XCTAssertEqual(ScanText.kind("Замер занял 21 секунду."), .fact)
         XCTAssertEqual(ScanText.formulas(in: ["", "Ряды\na = b"]).first?.page, 2)
@@ -369,7 +480,7 @@ private final class FakeModelRuntime: LocalModelRuntime {
         await Task.yield()
         onChunk(" готов")
     }
-    func transcribe(_ crop: CGImage) async throws -> String { "Рукопись" }
+    func transcribe(_ crop: CGImage, draftText: String) async throws -> String { "Рукопись" }
     func unload() { didUnload = true }
     func remove(_ model: LocalModel) async throws {}
 }

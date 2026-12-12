@@ -8,7 +8,12 @@ final class NoteDetailViewModel: ObservableObject {
     @Published var section: Section = .structure
     @Published var selectedPage = 1
     @Published var showEdit = false
+    @Published var draftTitle = ""
     @Published var draftText = ""
+
+    func hasChanges(to note: Note) -> Bool {
+        draftText != note.rawText || draftTitle != note.title
+    }
 
     func showOriginal(page: Int) {
         selectedPage = page

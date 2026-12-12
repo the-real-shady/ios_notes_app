@@ -32,6 +32,9 @@ struct DebugControls: ViewModifier {
             await DebugOCR.checkBlocks()
             return
         case "controls": registerCLIClicks()
+        case "demo-photos":
+            do { try repository.installDemoPhotos() }
+            catch { print("Demo import failed", error) }
         case "library": selection = .library
         case "study": selection = .study
         case "study-deck": openFirstDeck()
@@ -202,7 +205,7 @@ struct DebugControls: ViewModifier {
 
 }
 
-private final class CLIClickObserver {
+final class CLIClickObserver {
     private let handler: @MainActor (String) async -> Void
     private static let prefix = "online.nandt.konspekt.cli."
 

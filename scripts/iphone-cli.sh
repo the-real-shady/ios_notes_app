@@ -33,7 +33,7 @@ case "$command" in
     click)
         [[ $# -eq 1 ]] || { echo "Pass a control name." >&2; exit 2; }
         case "$1" in
-            library|study|study.deck.first|study.session|settings|scan|models|done|note.first|model.load.1.7b|model.load.2b|model.check|model.unload) ;;
+            scan.review|scan.photo|block.select|block.formula|block.merge|block.apply|block.done|block.open|block.read|block.keep|block.previous|block.next|block.zoom|note.text|note.original|note.structure|note.edit|note.cancel|note.back|block.stop|scan.example|scan.recognize|scan.save|library|study|study.deck.first|study.session|settings|scan|models|done|note.first|model.load.1.7b|model.load.2b|model.check|model.unload) ;;
             *) echo "Unknown control: $1" >&2; exit 2 ;;
         esac
         exec xcrun devicectl device notification post --device "$device" --name "online.nandt.konspekt.cli.$1"
