@@ -11,7 +11,7 @@ final class LocalModelSession: ObservableObject {
     }
 
     @Published private(set) var state: State = .idle
-    @Published private var isGenerating = false
+    @Published private(set) var isGenerating = false
     @Published private var isRemoving = false
     private let runtime: any LocalModelRuntime
     @Published private(set) var isRestoring = false
@@ -72,12 +72,13 @@ final class LocalModelSession: ObservableObject {
         try await runtime.respond(to: prompt, summary: summary, onChunk: onChunk)
     }
 
-    func transcribe(_ image: CGImage) async throws -> String {
+    func transcribe(_ image: CGImage, draftText: String) async throws -> String {
+        try Task.checkCancellation()
         guard !isBusy else { throw LocalModelError.busy }
         isGenerating = true
         defer { isGenerating = false }
         do {
-            let text = try await runtime.transcribe(image)
+            let text = try await runtime.transcribe(image, draftText: draftText)
             state = .idle
             return text
         } catch {

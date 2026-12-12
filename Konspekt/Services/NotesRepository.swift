@@ -74,12 +74,11 @@ final class NotesRepository: ObservableObject {
         }
     }
 
-    func addScan(_ pages: [ScannedPage], title customTitle: String = "") throws -> Note {
+    func addScan(_ pages: [ScannedPage], title customTitle: String = "", subject: String = "Без предмета") throws -> Note {
         guard !pages.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
         let text = pages.map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: "\n\n")
-        let title = text.split(whereSeparator: \.isNewline).first.map { String($0.prefix(65)) }
         let name = customTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        let note = Note(title: name.isEmpty ? (title ?? "Новый конспект") : name, subject: "Без предмета", pageCount: pages.count,
+        let note = Note(title: name.isEmpty ? ScannedPage.suggestedTitle(for: pages) : name, subject: subject, pageCount: pages.count,
                         updatedLabel: "только что", summary: [], formulas: ScanText.formulas(in: pages.map(\.text)), rawText: text,
                         needsSummary: !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         let saved = try insert(note, images: pages.map(\.image))
@@ -89,26 +88,33 @@ final class NotesRepository: ObservableObject {
 
     func note(id: UUID) -> Note? { notes.first { $0.id == id } }
 
-    func updateText(_ text: String, for id: UUID) throws {
+    func updateText(_ text: String, for id: UUID, title: String? = nil) throws {
         guard let context else { throw CocoaError(.fileWriteUnknown) }
-        guard let index = notes.firstIndex(where: { $0.id == id }), notes[index].rawText != text else { return }
+        guard let index = notes.firstIndex(where: { $0.id == id }) else { return }
+        let name = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let textChanged = notes[index].rawText != text
+        guard textChanged || (!name.isEmpty && name != notes[index].title) else { return }
         let descriptor = FetchDescriptor<StoredNote>(predicate: #Predicate { $0.id == id })
         var updated = notes[index]
-        updated.rawText = text
-        let previous = Dictionary(grouping: updated.formulas, by: \.text)
-        updated.formulas = ScanText.formulas(in: [text]).map { formula in
-            let matches = previous[formula.text] ?? []
-            let page = updated.pageCount == 1 ? 1 : (matches.count == 1 ? matches[0].page : 0)
-            return NoteFormula(text: formula.text, page: page)
+        if !name.isEmpty { updated.title = name }
+        if textChanged {
+            updated.rawText = text
+            let previous = Dictionary(grouping: updated.formulas, by: \.text)
+            updated.formulas = ScanText.formulas(in: [text]).map { formula in
+                let matches = previous[formula.text] ?? []
+                let page = updated.pageCount == 1 ? 1 : (matches.count == 1 ? matches[0].page : 0)
+                return NoteFormula(text: formula.text, page: page)
+            }
+            updated.summary = []
+            updated.needsSummary = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
-        updated.summary = []
-        updated.needsSummary = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         updated.updatedLabel = "только что"
         do {
             if let stored = try context.fetch(descriptor).first {
+                stored.title = updated.title
                 stored.rawText = text
                 stored.formulaData = try JSONEncoder().encode(updated.formulas)
-                stored.summary = []
+                stored.summary = updated.summary
                 stored.needsSummary = updated.needsSummary
                 stored.updatedAt = .now
             } else {
@@ -140,6 +146,17 @@ final class NotesRepository: ObservableObject {
             throw error
         }
     }
+
+    #if DEBUG
+    func installDemoPhotos() throws {
+        for photo in DebugOCR.DemoPhoto.allCases.reversed() where note(id: photo.id) == nil {
+            let note = Note(id: photo.id, title: photo.rawValue, subject: "Демо", pageCount: 1,
+                            updatedLabel: "только что", summary: [], rawText: "")
+            let saved = try insert(note, images: [photo.data()])
+            notes.insert(saved, at: 0)
+        }
+    }
+    #endif
 
     private func insert(_ note: Note, images: [Data]) throws -> Note {
         guard let context else { throw CocoaError(.fileWriteUnknown) }

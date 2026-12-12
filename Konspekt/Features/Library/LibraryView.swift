@@ -2,6 +2,11 @@ import SwiftUI
 
 struct LibraryView: View {
     @ObservedObject var repository: NotesRepository
+    @ObservedObject var model: LocalModelSession
+    let openNote: (UUID) -> Void
+    #if DEBUG
+    @State private var demoPhoto: Note?
+    #endif
     @StateObject private var viewModel = LibraryViewModel()
     private let columns = [GridItem(.flexible(), spacing: 14, alignment: .top), GridItem(.flexible(), spacing: 14, alignment: .top)]
 
@@ -24,7 +29,15 @@ struct LibraryView: View {
                 } else {
                     LazyVGrid(columns: columns, spacing: 20) {
                         ForEach(notes) { note in
-                            NavigationLink(value: note.id) { NoteCard(note: note) }.buttonStyle(.plain)
+                            #if DEBUG
+                            if DebugOCR.DemoPhoto.allCases.contains(where: { $0.id == note.id }) {
+                                Button { demoPhoto = note } label: { NoteCard(note: note) }.buttonStyle(.plain)
+                            } else {
+                                noteLink(note)
+                            }
+                            #else
+                            noteLink(note)
+                            #endif
                         }
                     }
                 }
@@ -32,10 +45,30 @@ struct LibraryView: View {
             .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 20)
         }
         .scrollDismissesKeyboard(.interactively)
+        #if DEBUG
+        .sheet(item: $demoPhoto) { photo in
+            ScanView(model: model, source: photo) { pages, title in
+                let saved = try repository.addScan(pages, title: title, subject: photo.subject)
+                demoPhoto = nil
+                openNote(saved.id)
+            }
+        }
+        .task {
+            let args = ProcessInfo.processInfo.arguments
+            if args.contains("--demo-library") { viewModel.selectedSubject = "Демо" }
+            if let sample = DebugOCR.DemoPhoto.allCases.first(where: { args.contains("--open-" + $0.id.uuidString) }) {
+                demoPhoto = repository.note(id: sample.id)
+            }
+        }
+        #endif
         .confirmationDialog("Порядок конспектов", isPresented: $viewModel.showFilters) {
             Button("Сначала новые") { viewModel.newestFirst = true }
             Button("Сначала старые") { viewModel.newestFirst = false }
         }
+    }
+
+    private func noteLink(_ note: Note) -> some View {
+        NavigationLink(value: note.id) { NoteCard(note: note) }.buttonStyle(.plain)
     }
 
     private func noteCountLabel(_ count: Int) -> String {

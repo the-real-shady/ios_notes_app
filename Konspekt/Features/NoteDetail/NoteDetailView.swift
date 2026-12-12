@@ -7,7 +7,11 @@ struct NoteDetailView: View {
     @ObservedObject var summaryQueue: SummaryQueue
     @Binding var showModels: Bool
     @StateObject private var viewModel = NoteDetailViewModel()
+    #if DEBUG
+    @State private var clicks: CLIClickObserver?
+    #endif
     @State private var saveFailed = false
+    @State private var confirmDiscard = false
     @State private var openedPhoto: OpenedPhoto?
     @Environment(\.dismiss) private var dismiss
 
@@ -25,6 +29,21 @@ struct NoteDetailView: View {
             if let note = repository.note(id: noteID), !note.needsSummary, note.summary.isEmpty, note.formulas.isEmpty, !note.originals.isEmpty {
                 viewModel.section = .text
             }
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("--preview-only") {
+                clicks = CLIClickObserver(controls: ["note.text", "note.original", "note.structure", "note.edit", "note.cancel", "note.back"]) { command in
+                    switch command {
+                    case "note.edit":
+                        if let note = repository.note(id: noteID) { edit(note) }
+                    case "note.cancel": viewModel.showEdit = false
+                    case "note.back": dismiss()
+                    case "note.text": viewModel.section = .text
+                    case "note.original": viewModel.section = .original
+                    default: viewModel.section = .structure
+                    }
+                }
+            }
+            #endif
             #if DEBUG && targetEnvironment(simulator)
             if DebugOCR.shouldOpenOriginal(),
                let note = repository.note(id: noteID) {
@@ -33,6 +52,15 @@ struct NoteDetailView: View {
             }
             #endif
         }
+        #if DEBUG
+        .onDisappear { clicks = nil }
+        #endif
+    }
+
+    private func edit(_ note: Note) {
+        viewModel.draftTitle = note.title
+        viewModel.draftText = note.rawText
+        viewModel.showEdit = true
     }
 
     private func content(_ note: Note) -> some View {
@@ -41,10 +69,7 @@ struct NoteDetailView: View {
                 HStack {
                     CircleIconButton(symbol: "chevron.left", label: "Назад") { dismiss() }
                     Spacer()
-                    CircleIconButton(symbol: "pencil", label: "Редактировать текст") {
-                        viewModel.draftText = note.rawText
-                        viewModel.showEdit = true
-                    }
+                    CircleIconButton(symbol: "pencil", label: "Изменить конспект") { edit(note) }
                 }
                 VStack(alignment: .leading, spacing: 5) {
                     Text("\(note.subject) · \(note.pageCount) стр. · \(note.updatedLabel)")
@@ -59,11 +84,6 @@ struct NoteDetailView: View {
 
                 if note.needsSummary {
                     summaryStatus(for: note)
-                } else if (!note.summary.isEmpty || !note.formulas.isEmpty), viewModel.section != .structure {
-                    Button { viewModel.section = .structure } label: {
-                        Label("Показать главное", systemImage: "text.alignleft")
-                    }
-                    .buttonStyle(.bordered)
                 }
 
                 switch viewModel.section {
@@ -75,23 +95,45 @@ struct NoteDetailView: View {
         }
         .sheet(isPresented: $viewModel.showEdit) {
             NavigationStack {
-                TextEditor(text: $viewModel.draftText).padding().navigationTitle("Текст конспекта")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) { Button("Отмена") { viewModel.showEdit = false } }
-                        ToolbarItem(placement: .confirmationAction) { Button("Сохранить") {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Название").font(.subheadline.bold())
+                    TextField("Название конспекта", text: $viewModel.draftTitle)
+                        .textFieldStyle(.roundedBorder)
+                    Text("Текст").font(.subheadline.bold())
+                    TextEditor(text: $viewModel.draftText)
+                }
+                .padding()
+                .navigationTitle("Правка")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Отмена") {
+                            if viewModel.hasChanges(to: note) { confirmDiscard = true }
+                            else { viewModel.showEdit = false }
+                        }
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Сохранить") {
                             do {
-                                try repository.updateText(viewModel.draftText, for: note.id)
-                                summaryQueue.clearError(for: note.id)
+                                try repository.updateText(viewModel.draftText, for: note.id, title: viewModel.draftTitle)
+                                if note.rawText != viewModel.draftText { summaryQueue.clearError(for: note.id) }
                                 viewModel.showEdit = false
                             } catch {
                                 saveFailed = true
                             }
-                        } }
+                        }
+                        .disabled(!viewModel.hasChanges(to: note) ||
+                                  viewModel.draftTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
-                    .alert("Не удалось сохранить текст", isPresented: $saveFailed) {
-                        Button("Закрыть", role: .cancel) {}
-                    }
+                }
+                .interactiveDismissDisabled(viewModel.hasChanges(to: note))
+                .confirmationDialog("Отменить правки?", isPresented: $confirmDiscard, titleVisibility: .visible) {
+                    Button("Отменить правки", role: .destructive) { viewModel.showEdit = false }
+                    Button("Продолжить", role: .cancel) {}
+                }
+                .alert("Не удалось сохранить конспект", isPresented: $saveFailed) {
+                    Button("Закрыть", role: .cancel) {}
+                }
             }
         }
     }
@@ -203,11 +245,15 @@ struct NoteDetailView: View {
             HStack {
                 Text("Страница \(viewModel.selectedPage)").font(AppStyle.heading(22))
                 Spacer()
-                Button { viewModel.selectedPage = max(1, viewModel.selectedPage - 1) } label: { Image(systemName: "chevron.left") }
-                    .disabled(viewModel.selectedPage <= 1)
-                Text("\(viewModel.selectedPage) / \(note.pageCount)").font(.subheadline).foregroundStyle(AppStyle.secondary)
-                Button { viewModel.selectedPage = min(note.pageCount, viewModel.selectedPage + 1) } label: { Image(systemName: "chevron.right") }
-                    .disabled(viewModel.selectedPage >= note.pageCount)
+                if note.pageCount > 1 {
+                    Button { viewModel.selectedPage -= 1 } label: {
+                        Image(systemName: "chevron.left").frame(width: 44, height: 44)
+                    }.disabled(viewModel.selectedPage <= 1).accessibilityLabel("Предыдущая страница")
+                    Text("\(viewModel.selectedPage) / \(note.pageCount)").font(.subheadline).foregroundStyle(AppStyle.secondary)
+                    Button { viewModel.selectedPage += 1 } label: {
+                        Image(systemName: "chevron.right").frame(width: 44, height: 44)
+                    }.disabled(viewModel.selectedPage >= note.pageCount).accessibilityLabel("Следующая страница")
+                }
             }
             if let url = note.originals.dropFirst(viewModel.selectedPage - 1).first,
                let image = UIImage(contentsOfFile: url.path) {

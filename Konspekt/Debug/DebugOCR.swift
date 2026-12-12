@@ -11,7 +11,34 @@ enum DebugOCR {
         return URL.temporaryDirectory.appendingPathComponent("PhotoE2E")
     }
 
+    static func compareInk() async {
+        let idle = UIApplication.shared.isIdleTimerDisabled
+        UIApplication.shared.isIdleTimerDisabled = true
+        defer { UIApplication.shared.isIdleTimerDisabled = idle }
+        for n in 1...6 {
+            do {
+                let url = Example.msuPhoto.deletingLastPathComponent().appendingPathComponent("Страница-0\(n).png")
+                let data = try Data(contentsOf: url)
+                for _ in 0..<2 {
+                    let start = ProcessInfo.processInfo.systemUptime
+                    let blocks = try await TextRecognizer.blocks(data)
+                    let time = ProcessInfo.processInfo.systemUptime - start
+                    let record: [String: Any] = ["n": n, "mode": "auto", "time": time,
+                       "blocks": blocks.map { ["y": 1 - $0.bounds.maxY, "h": $0.bounds.height, "text": $0.text] as [String: Any] }]
+                    print("INK", String(decoding: try JSONSerialization.data(withJSONObject: record), as: UTF8.self))
+                    fflush(stdout)
+                }
+            } catch { print("INK_ERROR", n, error) }
+        }
+        print("INK_DONE")
+        fflush(stdout)
+    }
+
     static func checkBlocks() async {
+        if ProcessInfo.processInfo.arguments.contains("--ink") {
+            await compareInk()
+            return
+        }
         let session = LocalModelSession()
         let root = URL.documentsDirectory.appendingPathComponent("HybridMSU")
         let idle = UIApplication.shared.isIdleTimerDisabled
@@ -27,7 +54,7 @@ enum DebugOCR {
                       let crop = blocks[i].crop(from: image) else { print("EMPTY", n); continue }
                 print("VISION", n, blocks.count, i, blocks[i].bounds, String(reflecting: blocks[i].text))
                 fflush(stdout)
-                let answer = try await session.transcribe(crop)
+                let answer = try await session.transcribe(crop, draftText: blocks[i].text)
                 print("TRANSCRIPT", n, ProcessInfo.processInfo.systemUptime - start, String(reflecting: answer))
             } catch { print("BLOCK_ERROR", n, error.localizedDescription) }
             fflush(stdout)
@@ -48,74 +75,108 @@ enum DebugOCR {
         ProcessInfo.processInfo.arguments.contains("--show-original")
     }
 
+    enum DemoPhoto: String, CaseIterable {
+        case printed = "Печатный текст"
+        case manuscript = "Рукопись МГУ"
+
+        var id: UUID {
+            switch self {
+            case .printed: UUID(uuidString: "A1B3BDA7-5E1C-44A1-9B72-4758549F1091")!
+            case .manuscript: UUID(uuidString: "32FA8D78-A562-48F9-ACBA-80C33BD496B3")!
+            }
+        }
+
+        @MainActor func data() throws -> Data {
+            switch self {
+            case .printed: try lecturePhoto(0)
+            case .manuscript: try Data(contentsOf: Example.msuPhoto)
+            }
+        }
+    }
+
+    @MainActor enum Example: String, CaseIterable {
+        case lecture = "Числовые ряды"
+        case writing = "Рукопись в клетку"
+        case msu = "Конспект МГУ"
+
+        static let msuPhoto = URL.documentsDirectory.appendingPathComponent("HybridMSU/Страница-04.png")
+        var count: Int { self == .lecture ? 2 : 1 }
+        var available: Bool { self != .msu || FileManager.default.fileExists(atPath: Self.msuPhoto.path) }
+
+        func load(into model: ScanViewModel) async {
+            await model.addPages(count: count) { index in
+                switch self {
+                case .lecture: return try lecturePhoto(index)
+                case .writing: return try resource("OCRBenchmarkHandwriting-002")
+                case .msu: return try Data(contentsOf: Self.msuPhoto)
+                }
+            }
+        }
+    }
+
+    private static func resource(_ name: String) throws -> Data {
+        guard let url = Bundle.main.url(forResource: name, withExtension: "png") else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        return try Data(contentsOf: url)
+    }
+
+    private static func lecturePhoto(_ index: Int) throws -> Data {
+        let pages = [
+            [
+                "Числовые ряды",
+                "Рассмотрим бесконечный ряд с положительными членами.",
+                "Каждая следующая частичная сумма включает ещё одно слагаемое.",
+                "Последовательность его частичных сумм не убывает.",
+                "Для сходимости положительного ряда необходимо и достаточно,",
+                "чтобы частичные суммы были ограничены сверху.",
+                "S(n) = a(1) + … + a(n)"
+            ], [
+                "Признак сравнения",
+                "Сравним два ряда с неотрицательными членами.",
+                "Сравниваем члены с одинаковыми номерами.",
+                "Члены первого ряда не больше членов второго.",
+                "Если больший ряд сходится, то меньший тоже сходится.",
+                "Если меньший ряд расходится, то больший расходится.",
+                "0 ≤ a(n) ≤ b(n)"
+            ]
+        ]
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 1490, height: 720), format: format).image { ctx in
+            UIColor.white.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 1490, height: 720))
+            for (i, line) in pages[index].enumerated() {
+                let font: UIFont
+                switch i {
+                case 0: font = .boldSystemFont(ofSize: 61)
+                case pages[index].count - 1: font = .monospacedSystemFont(ofSize: 58, weight: .medium)
+                default: font = .systemFont(ofSize: 41)
+                }
+                (line as NSString).draw(at: CGPoint(x: 55, y: 40 + i * 87),
+                                       withAttributes: [.font: font, .foregroundColor: UIColor.black])
+            }
+        }
+        guard let data = image.pngData() else { throw CocoaError(.fileReadCorruptFile) }
+        return data
+    }
+
     static func runSample(into viewModel: ScanViewModel, save: () -> Void) async {
         let arguments = ProcessInfo.processInfo.arguments
-        guard viewModel.pages.isEmpty else { return }
-        if testDirectory != nil {
-            if arguments.contains("--printed") {
-                let text = """
-                § 2. Знакопостоянные ряды
-                Рассмотрим ряд с неотрицательными членами.
-                Конечное число первых членов не влияет на сходимость.
-                Частичные суммы такого ряда не убывают.
-                Для сходимости ряда необходимо и достаточно, чтобы
-                его частичные суммы были ограничены сверху.
-                S = a + b + c
-                """
-                let format = UIGraphicsImageRendererFormat()
-                format.scale = 1
-                let image = UIGraphicsImageRenderer(size: CGSize(width: 1450, height: 600), format: format).image { ctx in
-                    UIColor.white.setFill()
-                    ctx.fill(CGRect(x: 0, y: 0, width: 1450, height: 600))
-                    (text as NSString).draw(at: CGPoint(x: 35, y: 35), withAttributes: [.font: UIFont.systemFont(ofSize: 44), .foregroundColor: UIColor.black])
-                }
-                await viewModel.addPages(count: 1) { _ in image.pngData() ?? Data() }
-                if arguments.contains("--ocr-save"), !viewModel.pages.isEmpty { save() }
-                return
-            }
-            if arguments.contains("--msu") {
-                await viewModel.addPages(count: 1) { _ in
-                    try Data(contentsOf: URL.documentsDirectory.appendingPathComponent("HybridMSU/Страница-04.png"))
-                }
-                if arguments.contains("--ocr-save"), !viewModel.pages.isEmpty { save() }
-                return
-            }
+        guard viewModel.pages.isEmpty, testDirectory != nil || arguments.contains("--ocr-sample") else { return }
+        if arguments.contains("--msu") {
+            await Example.msu.load(into: viewModel)
+        } else if arguments.contains("--printed") {
+            await Example.lecture.load(into: viewModel)
+        } else {
             let samples = arguments.contains("--two-pages")
                 ? ["OCRBenchmark-ru-lecture-clean", "OCRBenchmark-ru-data-clean"]
                 : ["OCRBenchmark-ru-lecture-clean"]
-            await viewModel.addPages(count: samples.count) { i in
-                guard let url = Bundle.main.url(forResource: samples[i], withExtension: "png") else {
-                    throw CocoaError(.fileNoSuchFile)
-                }
-                return try Data(contentsOf: url)
-            }
-            guard viewModel.pages.count == samples.count else {
-                print("PHOTO_E2E import failed")
-                return
-            }
-            if arguments.contains("--ocr-save") { save() }
-            return
+            await viewModel.addPages(count: samples.count) { try resource(samples[$0]) }
         }
-        guard arguments.contains("--ocr-sample") else { return }
-        await importSample(into: viewModel)
-        if arguments.contains("--ocr-save"), !viewModel.pages.isEmpty { save() }
-    }
-
-    static func importSample(into viewModel: ScanViewModel) async {
-        let size = CGSize(width: 1000, height: 700)
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
-            UIColor.white.setFill()
-            context.fill(CGRect(origin: .zero, size: size))
-            let text = "Ряды Фурье\n\nПериодическая функция\nКоэффициенты ряда\n\nFourier series"
-            (text as NSString).draw(in: CGRect(x: 70, y: 70, width: 860, height: 560),
-                withAttributes: [.font: UIFont.systemFont(ofSize: 56), .foregroundColor: UIColor.black])
-        }
-        await viewModel.addPages(count: 1) { _ in
-            guard let data = image.pngData() else { throw CocoaError(.fileReadCorruptFile) }
-            return data
-        }
+        guard viewModel.error == nil, !arguments.contains("--preview-only") else { return }
+        await viewModel.recognizePages()
+        if arguments.contains("--ocr-save"), viewModel.pendingCount == 0, !viewModel.pages.isEmpty { save() }
     }
 
     #if targetEnvironment(simulator)
