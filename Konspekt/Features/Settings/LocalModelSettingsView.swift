@@ -72,6 +72,7 @@ struct LocalModelSettingsView: View {
                     Text("Проверить модель").foregroundStyle(.white)
                 }
                     .buttonStyle(.borderedProminent)
+                    .tint(AppStyle.solidBlue)
                     .disabled(viewModel.isBusy)
                 if let response = viewModel.testResponse { Text(response).textSelection(.enabled) }
                 if viewModel.isTesting {

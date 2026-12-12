@@ -232,7 +232,6 @@ struct StudySessionView: View {
                     .minimumScaleFactor(0.8)
                 Text(viewModel.preview(grade))
                     .font(.system(size: 10, weight: .semibold))
-                    .opacity(0.8)
                     .monospacedDigit()
             }
             .foregroundStyle(.white)

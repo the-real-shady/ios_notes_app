@@ -68,6 +68,7 @@ struct ScanView: View {
                             .frame(maxWidth: .infinity, minHeight: 34)
                     }
                     .buttonStyle(.borderedProminent)
+                    .tint(AppStyle.solidBlue)
                     .disabled(viewModel.isImporting)
                     .padding(.horizontal, 20).padding(.vertical, 10)
                     .background(AppStyle.background)
@@ -133,6 +134,7 @@ struct ScanView: View {
                         .foregroundStyle(.white)
                 }
                 .buttonStyle(.borderedProminent)
+                .tint(AppStyle.solidBlue)
             }
             #endif
             PhotosPicker(selection: $photos, maxSelectionCount: 20, selectionBehavior: .ordered, matching: .images) {

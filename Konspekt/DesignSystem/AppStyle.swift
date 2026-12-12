@@ -15,11 +15,11 @@ enum AppStyle {
     static let pale = dynamic(light: 0xEEECE2, dark: 0x25272E)
     static let yellow = dynamic(light: 0xF8DC4C, dark: 0xF8DC4C)
     static let green = dynamic(light: 0x2E8B62, dark: 0x4BB488)
-    static let solidGreen = dynamic(light: 0x2E8B62, dark: 0x2F8F66)
+    static let solidGreen = dynamic(light: 0x21764E, dark: 0x267D57)
     static let amber = dynamic(light: 0xE09A1B, dark: 0xF0B03C)
-    static let solidAmber = dynamic(light: 0xE09A1B, dark: 0xC98A1D)
+    static let solidAmber = dynamic(light: 0x925B05, dark: 0x99600B)
     static let coral = dynamic(light: 0xD9534F, dark: 0xEF726D)
-    static let solidCoral = dynamic(light: 0xD9534F, dark: 0xC74C48)
+    static let solidCoral = dynamic(light: 0xB63F3B, dark: 0xBF4541)
     static let slate = dynamic(light: 0x9AA0AC, dark: 0x98A0AE)
 
     /// Выбранный сегмент: в тёмной теме инвертируется, чтобы текст оставался контрастным.

@@ -100,7 +100,7 @@ private struct RootContent: View {
         .sheet(isPresented: $showModels) {
             LocalModelSettingsView(viewModel: modelManager)
         }
-        .tint(AppStyle.solidBlue)
+        .tint(AppStyle.blue)
         .onChange(of: scenePhase, initial: true) { _, phase in
             if phase == .active { startSummaries() }
             else { summaryQueue.pause() }

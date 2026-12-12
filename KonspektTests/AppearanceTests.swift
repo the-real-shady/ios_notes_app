@@ -4,12 +4,6 @@ import XCTest
 
 @MainActor
 final class AppearanceTests: XCTestCase {
-    func testAppearanceMapsToColorScheme() {
-        XCTAssertNil(AppearanceSetting.system.colorScheme)
-        XCTAssertEqual(AppearanceSetting.light.colorScheme, .light)
-        XCTAssertEqual(AppearanceSetting.dark.colorScheme, .dark)
-    }
-
     func testAppearanceMapsToInterfaceStyle() {
         XCTAssertEqual(AppearanceSetting.system.interfaceStyle, .unspecified)
         XCTAssertEqual(AppearanceSetting.light.interfaceStyle, .light)

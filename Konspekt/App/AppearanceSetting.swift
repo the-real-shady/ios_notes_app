@@ -1,4 +1,3 @@
-import SwiftUI
 import UIKit
 
 enum AppearanceSetting: String, CaseIterable, Identifiable {
@@ -31,14 +30,6 @@ enum AppearanceSetting: String, CaseIterable, Identifiable {
         case .system: "circle.lefthalf.filled"
         case .light: "sun.max.fill"
         case .dark: "moon.fill"
-        }
-    }
-
-    var colorScheme: ColorScheme? {
-        switch self {
-        case .system: nil
-        case .light: .light
-        case .dark: .dark
         }
     }
 
