@@ -77,7 +77,7 @@ struct ScanView: View {
         }
         .onDisappear { importTask?.cancel() }
         .sheet(item: $editing) { page in
-            PageEditor(page: page, save: viewModel.update)
+            PageEditor(page: page, number: (viewModel.pages.firstIndex { $0.id == page.id } ?? 0) + 1, save: viewModel.update)
         }
         .onChange(of: photos) { _, selected in
             guard !selected.isEmpty else { return }
@@ -111,7 +111,10 @@ struct ScanView: View {
             .ignoresSafeArea()
         }
         #if DEBUG
-        .task { await DebugOCR.runSample(into: viewModel, save: save) }
+        .task {
+            await DebugOCR.runSample(into: viewModel, save: save)
+            if ProcessInfo.processInfo.arguments.contains("--review-block") { editing = viewModel.pages.first }
+        }
         #endif
     }
 
@@ -184,30 +187,69 @@ struct ScanView: View {
 
 private struct PageEditor: View {
     @State var page: ScannedPage
+    let number: Int
+    @State private var zoom = false
     let save: (ScannedPage) -> Void
     @Environment(\.dismiss) private var dismiss
-
+    @State private var image: CGImage?
+    @State private var index = 0
     var body: some View {
         NavigationStack {
-            VStack {
-                if let image = UIImage(data: page.image) {
-                    Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: 240)
-                }
-                TextEditor(text: $page.text).padding(.horizontal)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    if page.blocks.count > 1 {
+                        HStack {
+                            Button { move(-1) } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }
+                                .disabled(index == 0)
+                            Spacer()
+                            Text("Фрагмент \(index + 1) из \(page.blocks.count)").font(.headline)
+                            Spacer()
+                            Button { move(1) } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44) }
+                                .disabled(index + 1 == page.blocks.count)
+                        }
+                    }
+                    if let image, let crop = page.blocks[index].crop(from: image) {
+                        Button { zoom = true } label: {
+                            Image(decorative: crop, scale: 1).resizable().scaledToFit().frame(maxHeight: 250)
+                        }
+                        .accessibilityLabel("Увеличить фрагмент")
+                        .fullScreenCover(isPresented: $zoom) {
+                            PagePhotoViewer(image: UIImage(cgImage: crop), page: number)
+                        }
+                    }
+                    Text("Текст фрагмента").font(.subheadline.bold())
+                    TextEditor(text: $page.blocks[index].text)
+                        .frame(minHeight: 145).padding(6).surface()
+                }.padding(.horizontal, 18).padding(.bottom)
             }
+            .scrollDismissesKeyboard(.interactively)
+            .background(AppStyle.background.ignoresSafeArea())
             .navigationTitle("Проверить текст")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Отмена") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Готово") {
-                        page.text = page.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                        for i in page.blocks.indices {
+                            page.blocks[i].text = page.blocks[i].text.trimmingCharacters(in: .whitespacesAndNewlines)
+                        }
                         save(page)
                         dismiss()
                     }
                 }
             }
         }
+        .task {
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("--review-block") { index = page.blocks.count / 2 }
+            #endif
+            let data = page.image
+            image = await Task.detached { TextRecognizer.normalizedImage(data) }.value
+        }
+    }
+
+    private func move(_ step: Int) {
+        index += step
     }
 }
 
