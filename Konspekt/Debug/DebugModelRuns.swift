@@ -7,6 +7,77 @@ import UIKit
 @MainActor
 enum DebugModelRuns {
     private static let benchmarkTokenLimit = 128
+
+    static func scanBenchmark(prefix: String) async {
+        guard !prefix.isEmpty,
+              let model = LocalModel.available.first(where: { $0.id == "mlx-community/Qwen3.5-2B-4bit" }) else {
+            print("KONSPEKT_SCAN_FAILED missing-prefix-or-model")
+            return
+        }
+        let root = URL.documentsDirectory.appendingPathComponent("AutoTileBenchmark")
+        let clock = ProcessInfo.processInfo
+        let runtime = MLXLocalModelRuntime()
+        let restoreIdleTimer = disableIdleTimer()
+        defer { restoreIdleTimer() }
+        do {
+            let files = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+                .filter { $0.pathExtension == "png" && $0.lastPathComponent.hasPrefix(prefix) }
+                .sorted { $0.lastPathComponent < $1.lastPathComponent }
+            guard !files.isEmpty else {
+                print("KONSPEKT_SCAN_FAILED no-images")
+                return
+            }
+            let loadStart = clock.systemUptime
+            try await runtime.loadVision(model)
+            print("KONSPEKT_SCAN_LOADED seconds=\(clock.systemUptime - loadStart) count=\(files.count)")
+            for url in files {
+                try Task.checkCancellation()
+                try await GPUDutyCycle.waitUntilCool()
+                let name = url.deletingPathExtension().lastPathComponent
+                let thermalBefore = clock.thermalState.rawValue
+                let start = clock.systemUptime
+                let prompt = """
+                    Дословно перепиши всю рукопись на изображении сверху вниз.
+                    Сохраняй строки, числа, знаки, дроби, степени и индексы формул. Формулы можно записать в LaTeX.
+                    Неразборчивое обозначь [неразборчиво]. Не исправляй и не дополняй оригинал.
+                    Выведи только транскрипцию.
+                    """
+                var firstText: Double?
+                var answer = ""
+                var info: GenerateCompletionInfo?
+                let duty = try await runtime.generate(
+                    for: prompt, images: [.url(url)],
+                    imagePixelBudget: 1_003_520, maxTokens: 512, temperature: 0
+                ) { event in
+                    switch event {
+                    case .chunk(let text) where !text.isEmpty:
+                        if firstText == nil { firstText = clock.systemUptime - start }
+                        answer += text
+                    case .info(let completion): info = completion
+                    default: break
+                    }
+                }
+                let elapsed = clock.systemUptime - start
+                let memory = benchmarkMemory()
+                let row: [String: Any] = [
+                    "page": name, "answer": answer,
+                    "total_s": elapsed, "first_s": firstText ?? -1,
+                    "input_tokens": info?.promptTokenCount ?? -1, "output_tokens": info?.generationTokenCount ?? -1,
+                    "stop": String(describing: info?.stopReason), "current_mib": memory.current,
+                    "process_peak_mib": memory.peak, "thermal_before": thermalBefore,
+                    "thermal_after": clock.thermalState.rawValue, "pause_s": duty.pausedSeconds
+                ]
+                let data = try JSONSerialization.data(withJSONObject: row, options: [.sortedKeys])
+                print("KONSPEKT_SCAN_RESULT " + String(decoding: data, as: UTF8.self))
+                fflush(stdout)
+            }
+            print("KONSPEKT_SCAN_DONE")
+        } catch {
+            print("KONSPEKT_SCAN_FAILED error=\(String(reflecting: error))")
+        }
+        fflush(stdout)
+    }
+
     static func prompt(_ model: LocalModel, prompt: String, maxTokens: Int) async {
         let runtime = MLXLocalModelRuntime()
         let clock = ProcessInfo.processInfo

@@ -27,7 +27,7 @@
 		4BE3D701FFAE8715AA236782 /* TextRecognizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7855FF0214C2E2E4FD713482 /* TextRecognizer.swift */; };
 		625BBF8B6DEF03E9A3EC0AC6 /* OCRBenchmark-en-lecture-skew-low-contrast.png in Resources */ = {isa = PBXBuildFile; fileRef = 9E999804C5FAE96515246477 /* OCRBenchmark-en-lecture-skew-low-contrast.png */; };
 		62B2EAE52356C1DCA278BB84 /* LibraryViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B5AF4B67B47A802EDF2B2F5 /* LibraryViewModel.swift */; };
-		6408F0411AEB097FA05B81E2 /* HuggingFace in Frameworks */ = {isa = PBXBuildFile; productRef = A24ABA91C4D79D7810562AFD /* HuggingFace */; };
+		6408F0411AEB097FA05B81E2 /* MLXHuggingFace in Frameworks */ = {isa = PBXBuildFile; productRef = 48FF4B40585D5DE82CF9AC6E /* MLXHuggingFace */; };
 		6A44A9FD04FF65ABC2141779 /* PagePhotoViewer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02366766FE251E90557D7CBF /* PagePhotoViewer.swift */; };
 		75B36E6EA1349881CCBA3F4A /* NoteDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 168F3D33A6FF3913860647DC /* NoteDetailView.swift */; };
 		7B6D49EB36D8F39117C55E41 /* ModelStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = E75500AFAD963132DF1C7081 /* ModelStore.swift */; };
@@ -37,9 +37,9 @@
 		9D6571827ED1DA7E0774E551 /* Note.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5B651B323319B07966CB5B1 /* Note.swift */; };
 		A84838E58212320E20792154 /* NoteDetailViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = D36B23395492E34D429D3F5F /* NoteDetailViewModel.swift */; };
 		B0A99F5F624BA88C4BCA49DE /* DebugControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF9E006AC325B0208064E56E /* DebugControls.swift */; };
-		B70DADB8829AF5AA63870EE5 /* MLXLMCommon in Frameworks */ = {isa = PBXBuildFile; productRef = 569AC90C06A8E9D74F0399AE /* MLXLMCommon */; };
+		B70DADB8829AF5AA63870EE5 /* MLXVLM in Frameworks */ = {isa = PBXBuildFile; productRef = E33E04E6EF2A9C839A1C7A26 /* MLXVLM */; };
 		B87C85B356E331DBEEA41DF5 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 929BE2194EE1ACDF3443445A /* RootView.swift */; };
-		BBAAF701B128A8EC547DAE19 /* MLXHuggingFace in Frameworks */ = {isa = PBXBuildFile; productRef = 48FF4B40585D5DE82CF9AC6E /* MLXHuggingFace */; };
+		BBAAF701B128A8EC547DAE19 /* MLXLMCommon in Frameworks */ = {isa = PBXBuildFile; productRef = 569AC90C06A8E9D74F0399AE /* MLXLMCommon */; };
 		C61E632D311724167421FB47 /* DebugOCR.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE38BE19BA2052FE8677F968 /* DebugOCR.swift */; };
 		C6B8FB4D8B8D0601FF8E4F9F /* LocalModelSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 951A5440BF5625C931E5D9F5 /* LocalModelSettingsView.swift */; };
 		C7CBF18174ADBE0F578E9DEA /* AppStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8F490BD522A81FEA46980EF /* AppStyle.swift */; };
@@ -51,7 +51,8 @@
 		ED21E1764BA85F2C82D08F14 /* ScanViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C356A882777361EBF370562C /* ScanViewModel.swift */; };
 		EE2543136755CDD1306AB811 /* LocalModelSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = B177CF6E8A2D16E6E5A89D79 /* LocalModelSession.swift */; };
 		F2F7478D01D454643B389192 /* DebugModelRuns.swift in Sources */ = {isa = PBXBuildFile; fileRef = D36A0FA1F373AC9B429FA673 /* DebugModelRuns.swift */; };
-		F5593BC24B34B51F67C92C1F /* Tokenizers in Frameworks */ = {isa = PBXBuildFile; productRef = B3814344A47D07906F9F07CA /* Tokenizers */; };
+		F38D979D79E7640E8345DEAD /* Tokenizers in Frameworks */ = {isa = PBXBuildFile; productRef = B3814344A47D07906F9F07CA /* Tokenizers */; };
+		F5593BC24B34B51F67C92C1F /* HuggingFace in Frameworks */ = {isa = PBXBuildFile; productRef = A24ABA91C4D79D7810562AFD /* HuggingFace */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -116,10 +117,11 @@
 			buildActionMask = 2147483647;
 			files = (
 				D68996AED36D5210A0BB58A9 /* MLXLLM in Frameworks */,
-				B70DADB8829AF5AA63870EE5 /* MLXLMCommon in Frameworks */,
-				BBAAF701B128A8EC547DAE19 /* MLXHuggingFace in Frameworks */,
-				6408F0411AEB097FA05B81E2 /* HuggingFace in Frameworks */,
-				F5593BC24B34B51F67C92C1F /* Tokenizers in Frameworks */,
+				B70DADB8829AF5AA63870EE5 /* MLXVLM in Frameworks */,
+				BBAAF701B128A8EC547DAE19 /* MLXLMCommon in Frameworks */,
+				6408F0411AEB097FA05B81E2 /* MLXHuggingFace in Frameworks */,
+				F5593BC24B34B51F67C92C1F /* HuggingFace in Frameworks */,
+				F38D979D79E7640E8345DEAD /* Tokenizers in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -313,6 +315,7 @@
 			name = Konspekt;
 			packageProductDependencies = (
 				E1BEA6847CC81608ED9F0A78 /* MLXLLM */,
+				E33E04E6EF2A9C839A1C7A26 /* MLXVLM */,
 				569AC90C06A8E9D74F0399AE /* MLXLMCommon */,
 				48FF4B40585D5DE82CF9AC6E /* MLXHuggingFace */,
 				A24ABA91C4D79D7810562AFD /* HuggingFace */,
@@ -746,6 +749,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 8133EAA5341774FD615C1DD0 /* XCRemoteSwiftPackageReference "mlx-swift-lm" */;
 			productName = MLXLLM;
+		};
+		E33E04E6EF2A9C839A1C7A26 /* MLXVLM */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 8133EAA5341774FD615C1DD0 /* XCRemoteSwiftPackageReference "mlx-swift-lm" */;
+			productName = MLXVLM;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

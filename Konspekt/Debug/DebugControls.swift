@@ -32,6 +32,9 @@ struct DebugControls: ViewModifier {
         case "study": selection = .study
         case "settings": selection = .settings
         case "scan": showScan = true
+        case "model-scan-bench":
+            await DebugModelRuns.scanBenchmark(prefix: args.dropFirst(flag + 2).first ?? "")
+            return
         #if targetEnvironment(simulator)
         case "ocr-example":
             let id = DebugOCR.benchmarkExampleID
