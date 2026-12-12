@@ -82,7 +82,7 @@ final class MLXLocalModelRuntime: LocalModelRuntime {
     }
 
     @discardableResult
-    func generate(
+    func generate<T: GenerationTransformer>(
         for prompt: String,
         images: [UserInput.Image] = [],
         imagePixelBudget: Int? = nil,
@@ -90,8 +90,9 @@ final class MLXLocalModelRuntime: LocalModelRuntime {
         maxTokens: Int = responseTokenLimit,
         instructions: String = "Отвечай по-русски.",
         temperature: Float = 0.6,
+        transformer: T = TextGenerationTransformer(),
         onEvent: @escaping @MainActor (Generation) -> Void
-    ) async throws -> GPUDutyCycle.Metrics {
+    ) async throws -> GPUDutyCycle.Metrics where T.Handler.Output == Generation {
         guard let container else { throw LocalModelError.notLoaded }
         let dutyCycle = GPUDutyCycle(mode: mode)
         var parameters = GenerateParameters(maxTokens: maxTokens, temperature: temperature)
@@ -110,7 +111,7 @@ final class MLXLocalModelRuntime: LocalModelRuntime {
         )
         try await MLX.Stream.withNewDefaultStream(device: .gpu) {
             do {
-                for try await event in session.streamDetails(to: prompt, images: images) {
+                for try await event in session.observe(to: prompt, images: images, using: transformer) {
                     onEvent(event)
                 }
                 try Task.checkCancellation()
