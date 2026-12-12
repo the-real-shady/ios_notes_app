@@ -1,4 +1,5 @@
 import Foundation
+import CoreGraphics
 
 @MainActor
 final class LocalModelSession: ObservableObject {
@@ -62,13 +63,27 @@ final class LocalModelSession: ObservableObject {
         }
     }
 
-    func respond(to prompt: String, selectionOnly: Bool = false, onChunk: @escaping @MainActor (String) -> Void) async throws {
+    func respond(to prompt: String, summary: Bool = false, onChunk: @escaping @MainActor (String) -> Void) async throws {
         guard case .ready = state else { throw LocalModelError.notLoaded }
         guard !isBusy else { throw LocalModelError.busy }
         try Task.checkCancellation()
         isGenerating = true
         defer { isGenerating = false }
-        try await runtime.respond(to: prompt, selectionOnly: selectionOnly, onChunk: onChunk)
+        try await runtime.respond(to: prompt, summary: summary, onChunk: onChunk)
+    }
+
+    func transcribe(_ image: CGImage) async throws -> String {
+        guard !isBusy else { throw LocalModelError.busy }
+        isGenerating = true
+        defer { isGenerating = false }
+        do {
+            let text = try await runtime.transcribe(image)
+            state = .idle
+            return text
+        } catch {
+            if (error as? LocalModelError) != .visionMissing { state = .idle }
+            throw error
+        }
     }
 
     func unload() {

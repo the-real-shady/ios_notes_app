@@ -106,15 +106,14 @@ final class SummaryQueue: ObservableObject {
                 \(numbered)
                 """
             var answer = ""
-            try await model.respond(to: prompt, selectionOnly: true) { chunk in
-                answer += chunk
-                if let end = answer.lastIndex(where: { ",;\n".contains($0) }) {
-                    let points = Self.highlights(lines, selection: String(answer[..<end]))
-                    self.activeSummary?.text = (results + points).joined(separator: "\n\n")
-                }
+            var points: [String]
+            do {
+                try await model.respond(to: prompt, summary: true) { answer += $0 }
+                points = Self.highlights(lines, selection: answer)
+            } catch LocalModelError.incomplete {
+                points = lines
             }
             try Task.checkCancellation()
-            var points = Self.highlights(lines, selection: answer)
             if points.isEmpty && lines.count <= 5 { points = lines }
             guard !points.isEmpty else { throw SummaryError.emptyResponse }
             results += points.filter { seen.insert($0).inserted }

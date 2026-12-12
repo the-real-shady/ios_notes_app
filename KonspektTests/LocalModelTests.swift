@@ -6,6 +6,42 @@ import XCTest
 
 @MainActor
 final class LocalModelTests: XCTestCase {
+    func testDraftRejectsPartialText() throws {
+        var draft = ModelDraft()
+        draft.receive(.chunk("Незаконченная формула"))
+        XCTAssertThrowsError(try draft.finishedText())
+        for stop in [GenerateStopReason.length, .cancelled, .interrupted, .steered] {
+            draft.stop = stop
+            XCTAssertThrowsError(try draft.finishedText())
+        }
+        draft.stop = .stop
+        XCTAssertThrowsError(try draft.finishedText(loopPeriod: 2))
+        XCTAssertEqual(try draft.finishedText(), "Незаконченная формула")
+        XCTAssertThrowsError(try ModelDraft(stop: .stop).finishedText())
+    }
+
+    func testInterruptedSummaryKeepsSource() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let repository = NotesRepository(directory: directory, includeExamples: false)
+        let lines = [
+            "Здесь подробно разбираются свойства сходящихся числовых рядов.",
+            "Конечное число первых членов ряда не влияет на его сходимость.",
+            "Частичные суммы ряда с неотрицательными членами не убывают."
+        ]
+        let note = try repository.addScan([ScannedPage(image: Data(), text: lines.joined(separator: "\n"))])
+        let runtime = FakeModelRuntime()
+        runtime.interruptSummary = true
+        let model = LocalModelSession(runtime: runtime)
+        await model.restoreInstalled()
+        let queue = SummaryQueue(repository: repository, model: model)
+        let task = try XCTUnwrap(queue.start())
+        await task.value
+        XCTAssertEqual(runtime.prompts.count, 1)
+        XCTAssertEqual(repository.note(id: note.id)?.summary, lines)
+        XCTAssertTrue(queue.summaryErrors.isEmpty)
+    }
+
     func testEditingOneBlockPreservesOtherBlocks() {
         let lines = [ScanBlock(text: "Начало", bounds: CGRect(x: 0.1, y: 0.8, width: 0.7, height: 0.05)),
                      ScanBlock(text: "Конец", bounds: CGRect(x: 0.1, y: 0.2, width: 0.7, height: 0.05))]
@@ -311,19 +347,25 @@ final class LocalModelTests: XCTestCase {
 private final class FakeModelRuntime: LocalModelRuntime {
     func loadInstalled() async throws -> LocalModel? { LocalModel.available.first }
     var didUnload = false
+    var interruptSummary = false
     var prompts: [String] = []
     var onRespond: (() async -> Void)?
     func load(_ model: LocalModel, progress: @escaping @Sendable (Double) -> Void) async throws {
         progress(1)
     }
-    func respond(to prompt: String, selectionOnly: Bool, onChunk: @escaping @MainActor (String) -> Void) async throws {
+    func respond(to prompt: String, summary: Bool, onChunk: @escaping @MainActor (String) -> Void) async throws {
         prompts.append(prompt)
         if prompts.count == 1 { await onRespond?() }
-        if selectionOnly { onChunk("1, 2, 3"); return }
+        if summary && interruptSummary {
+            onChunk("Частичные суммы")
+            throw LocalModelError.incomplete
+        }
+        if summary { onChunk("1, 2, 3"); return }
         onChunk("Ответ")
         await Task.yield()
         onChunk(" готов")
     }
+    func transcribe(_ crop: CGImage) async throws -> String { "Рукопись" }
     func unload() { didUnload = true }
     func remove(_ model: LocalModel) async throws {}
 }

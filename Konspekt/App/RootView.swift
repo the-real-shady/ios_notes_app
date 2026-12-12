@@ -86,7 +86,7 @@ private struct RootContent: View {
             }
         }
         .sheet(isPresented: $showScan) {
-            ScanView { pages, title in
+            ScanView(model: model) { pages, title in
                 let note = try repository.addScan(pages, title: title)
                 #if DEBUG
                 DebugOCR.logSavedScan(note)
