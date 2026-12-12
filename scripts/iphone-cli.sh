@@ -19,6 +19,7 @@ if [[ $# -eq 2 && "$command" != model-bench-adaptive && "$command" != model-prom
 fi
 case "$command" in
     photo-e2e)
+        command=scan
         case "${1:-1}" in
             1) set -- --photo-e2e --ocr-save ;;
             2) set -- --photo-e2e --ocr-save --two-pages ;;
