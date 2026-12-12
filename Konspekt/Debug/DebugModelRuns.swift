@@ -36,6 +36,14 @@ enum DebugModelRuns {
                 let name = url.deletingPathExtension().lastPathComponent
                 let thermalBefore = clock.thermalState.rawValue
                 let start = clock.systemUptime
+                let imageData = try Data(contentsOf: url)
+                let text = (try? await TextRecognizer.recognize(imageData, languageCorrection: false)) ?? ""
+                try Task.checkCancellation()
+                let image = UIImage(data: imageData)?.cgImage
+                let pixels = (image?.width ?? 0) * (image?.height ?? 0)
+                let limit = ScanBudget.limit(text: text, pixels: pixels)
+                let scan = ScanGeneration()
+                let prepared = clock.systemUptime
                 let prompt = """
                     Дословно перепиши всю рукопись на изображении сверху вниз.
                     Сохраняй строки, числа, знаки, дроби, степени и индексы формул. Формулы можно записать в LaTeX.
@@ -47,7 +55,7 @@ enum DebugModelRuns {
                 var info: GenerateCompletionInfo?
                 let duty = try await runtime.generate(
                     for: prompt, images: [.url(url)],
-                    imagePixelBudget: 1_003_520, maxTokens: 512, temperature: 0
+                    imagePixelBudget: 1_003_520, maxTokens: limit, transformer: scan
                 ) { event in
                     switch event {
                     case .chunk(let text) where !text.isEmpty:
@@ -59,11 +67,13 @@ enum DebugModelRuns {
                 }
                 let elapsed = clock.systemUptime - start
                 let memory = benchmarkMemory()
+                let period = scan.period.withLock { $0 }
                 let row: [String: Any] = [
+                    "limit": limit, "loop_period": period, "vision_s": prepared - start,
                     "page": name, "answer": answer,
                     "total_s": elapsed, "first_s": firstText ?? -1,
                     "input_tokens": info?.promptTokenCount ?? -1, "output_tokens": info?.generationTokenCount ?? -1,
-                    "stop": String(describing: info?.stopReason), "current_mib": memory.current,
+                    "stop": period > 0 ? "loop" : (info.map { String(describing: $0.stopReason) } ?? "unknown"), "current_mib": memory.current,
                     "process_peak_mib": memory.peak, "thermal_before": thermalBefore,
                     "thermal_after": clock.thermalState.rawValue, "pause_s": duty.pausedSeconds
                 ]

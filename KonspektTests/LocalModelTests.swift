@@ -279,3 +279,32 @@ private final class DutyCycleTestClock: @unchecked Sendable {
     var fences = 0
     var coolAfterSleeping = false
 }
+
+#if DEBUG
+final class ScanGenerationTests: XCTestCase {
+    func testStopsRepeatedTokenSequences() {
+        for period in 1...32 {
+            var loop = TokenLoop()
+            let length = period * max(4, (24 + period - 1) / period)
+            for n in 0..<length {
+                let result = loop.append(n % period)
+                XCTAssertEqual(result, n == length - 1 ? period : nil)
+            }
+        }
+    }
+
+    func testChangingTermsAreNotALoop() {
+        var loop = TokenLoop()
+        for n in 0..<1024 {
+            XCTAssertNil(loop.append(n % 4 == 0 ? n : n % 4))
+        }
+    }
+
+    func testScanLimits() {
+        XCTAssertEqual(ScanBudget.limit(text: "", pixels: 0), 192)
+        XCTAssertEqual(ScanBudget.limit(text: "", pixels: 1_000_000), 576)
+        let dense = String(repeating: "abc\n", count: 100)
+        XCTAssertEqual(ScanBudget.limit(text: dense, pixels: 200_000), 1024)
+    }
+}
+#endif
