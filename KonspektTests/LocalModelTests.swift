@@ -6,6 +6,17 @@ import XCTest
 
 @MainActor
 final class LocalModelTests: XCTestCase {
+    func testEditingOneBlockPreservesOtherBlocks() {
+        let lines = [ScanBlock(text: "Начало", bounds: CGRect(x: 0.1, y: 0.8, width: 0.7, height: 0.05)),
+                     ScanBlock(text: "Конец", bounds: CGRect(x: 0.1, y: 0.2, width: 0.7, height: 0.05))]
+        var page = ScannedPage(image: Data(), blocks: TextRecognizer.group(lines))
+        XCTAssertEqual(page.text, "Начало\nКонец")
+        guard page.blocks.count == 2 else { return XCTFail("Expected two blocks") }
+        page.blocks[1].text = "Исправлено"
+        XCTAssertEqual(page.text, "Начало\nИсправлено")
+        XCTAssertEqual(ScannedPage(image: Data(), blocks: []).blocks.count, 1)
+    }
+
     func testDutyCycleChangesBetweenSlices() {
         let clock = DutyCycleTestClock()
         let duty = makeDutyCycle(clock)
