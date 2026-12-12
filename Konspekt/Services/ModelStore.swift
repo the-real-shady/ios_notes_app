@@ -13,6 +13,19 @@ actor ModelStore {
         self.baseURL = baseURL ?? configured.flatMap(URL.init(string:)) ?? URL(string: "https://huggingface.co")!
     }
 
+    func installedDirectory(for model: LocalModel) async throws -> URL? {
+        let directory = root.appendingPathComponent(model.id).appendingPathComponent(model.revision)
+        guard model.files.allSatisfy({ FileManager.default.fileExists(atPath: directory.appendingPathComponent($0.name).path) })
+        else { return nil }
+        for file in model.files {
+            try Task.checkCancellation()
+            guard await Self.valid(directory.appendingPathComponent(file.name), file: file) else {
+                throw ModelStoreError.integrity(file.name)
+            }
+        }
+        return directory
+    }
+
     func download(_ model: LocalModel, progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
         guard baseURL.scheme == "https", baseURL.host != nil, baseURL.user == nil, baseURL.password == nil else {
             throw ModelStoreError.invalidURL

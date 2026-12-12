@@ -204,8 +204,52 @@ final class LocalModelTests: XCTestCase {
         XCTAssertTrue(runtime.prompts[1].hasSuffix("Вторая лекция"))
         XCTAssertTrue(queue.pending.isEmpty)
         let reopened = NotesRepository(directory: directory, includeExamples: false)
-        XCTAssertEqual(reopened.note(id: second.id)?.summary, ["Ответ готов"])
+        XCTAssertEqual(reopened.note(id: second.id)?.summary, ["Вторая лекция"])
         XCTAssertEqual(reopened.note(id: second.id)?.needsSummary, false)
+    }
+
+    func testPhotoNoteFromImportToReopen() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let scan = ScanViewModel()
+        let names = ["OCRBenchmark-ru-lecture-clean", "OCRBenchmark-ru-data-clean"]
+        let images = try names.map { name in
+            try Data(contentsOf: XCTUnwrap(Bundle.main.url(forResource: name, withExtension: "png")))
+        }
+        await scan.addPages(count: images.count) { images[$0] }
+        XCTAssertEqual(scan.pages.count, 2)
+        XCTAssertTrue(scan.pages.first?.text.contains("Фурье") == true)
+        XCTAssertTrue(scan.pages.last?.text.contains("23") == true)
+        scan.move(1, by: -1)
+        var page = try XCTUnwrap(scan.pages.first)
+        page.text = "Замеры\nПервый замер: 18 секунд.\nВторой замер: 21 секунда."
+        scan.update(page)
+        let repository = NotesRepository(directory: directory, includeExamples: false)
+        let note = try repository.addScan(scan.pages, title: "  Лекция  ")
+        let model = LocalModelSession(runtime: FakeModelRuntime())
+        let queue = SummaryQueue(repository: repository, model: model)
+        await model.restoreInstalled()
+        let worker = try XCTUnwrap(queue.start())
+        await worker.value
+        let restored = NotesRepository(directory: directory, includeExamples: false)
+        let result = try XCTUnwrap(restored.note(id: note.id))
+        XCTAssertEqual(result.title, "Лекция")
+        XCTAssertTrue(result.rawText.hasPrefix(page.text))
+        XCTAssertTrue(result.summary.contains("Первый замер: 18 секунд."))
+        XCTAssertTrue(result.summary.joined().contains("Фурье"))
+        XCTAssertFalse(result.needsSummary)
+        XCTAssertEqual(try result.originals.map { try Data(contentsOf: $0) }, Array(images.reversed()))
+    }
+
+    func testSelectionUsesSourceOrderAndRejectsInvalidIndices() {
+        let lines = ["A", "B", "C"]
+        XCTAssertEqual(SummaryQueue.highlights(lines, selection: "[3, 0, 1, 3, 42]"), ["A", "C"])
+        let readings = ["Замеры", "18 с", "21 с"]
+        XCTAssertEqual(SummaryQueue.highlights(readings, selection: "3"), ["18 с", "21 с"])
+        let source = String(repeating: "абвгд еёжз ", count: 1000)
+        let sections = SummaryQueue.sections(source)
+        XCTAssertEqual(sections.joined(), source)
+        XCTAssertTrue(sections.allSatisfy { $0.count <= 4000 })
     }
 
     func testSharedModelRejectsConcurrentGenerationAndUnload() async throws {
@@ -254,15 +298,17 @@ final class LocalModelTests: XCTestCase {
 
 @MainActor
 private final class FakeModelRuntime: LocalModelRuntime {
+    func loadInstalled() async throws -> LocalModel? { LocalModel.available.first }
     var didUnload = false
     var prompts: [String] = []
     var onRespond: (() async -> Void)?
     func load(_ model: LocalModel, progress: @escaping @Sendable (Double) -> Void) async throws {
         progress(1)
     }
-    func respond(to prompt: String, onChunk: @escaping @MainActor (String) -> Void) async throws {
+    func respond(to prompt: String, selectionOnly: Bool, onChunk: @escaping @MainActor (String) -> Void) async throws {
         prompts.append(prompt)
         if prompts.count == 1 { await onRespond?() }
+        if selectionOnly { onChunk("1, 2, 3"); return }
         onChunk("Ответ")
         await Task.yield()
         onChunk(" готов")
