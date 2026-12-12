@@ -22,7 +22,7 @@ struct NoteDetailView: View {
             PagePhotoViewer(image: photo.image, page: photo.page)
         }
         .onAppear {
-            if viewModel.section == .structure, repository.note(id: noteID)?.originals.isEmpty == false {
+            if let note = repository.note(id: noteID), !note.needsSummary, note.summary.isEmpty, !note.originals.isEmpty {
                 viewModel.section = .text
             }
             #if DEBUG && targetEnvironment(simulator)
@@ -61,7 +61,7 @@ struct NoteDetailView: View {
                     summaryStatus(for: note)
                 } else if !note.summary.isEmpty, viewModel.section != .structure {
                     Button { viewModel.section = .structure } label: {
-                        Label("Открыть саммари", systemImage: "text.alignleft")
+                        Label("Показать главное", systemImage: "text.alignleft")
                     }
                     .buttonStyle(.bordered)
                 }
@@ -99,7 +99,11 @@ struct NoteDetailView: View {
     private func summaryStatus(for note: Note) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             if let active = summaryQueue.activeSummary, active.noteID == note.id {
-                ProgressView(active.text.isEmpty ? "Обработка текста…" : "Саммари готовится…")
+                if active.total > 1 {
+                    ProgressView("Готовим часть \(active.part) из \(active.total)…")
+                } else {
+                    ProgressView("Готовим конспект…")
+                }
                 HStack {
                     Text("Прошло")
                     Text(active.startedAt, style: .timer).monospacedDigit()
@@ -110,18 +114,23 @@ struct NoteDetailView: View {
                     Text(active.text).textSelection(.enabled)
                 }
             } else if let error = summaryQueue.summaryErrors[note.id] {
-                Text("Не удалось подготовить саммари").font(.headline)
+                Text("Не удалось составить конспект").font(.headline)
                 Text(error).font(.footnote)
                 Button("Повторить") { summaryQueue.clearError(for: note.id) }
             } else if case .ready = model.state {
                 let waiting = summaryQueue.pending.filter { $0.id != summaryQueue.activeSummary?.noteID }
                 if let index = waiting.firstIndex(where: { $0.id == note.id }) {
-                    Text("Саммари в очереди · \(index + 1) из \(waiting.count)")
+                    Text("В очереди · \(index + 1) из \(waiting.count)")
                 }
-            } else if case .loading = model.state {
-                Text("Саммари начнётся после загрузки модели")
+            } else if model.isRestoring {
+                ProgressView("Подготовка модели…")
+            } else if case let .loading(_, progress) = model.state {
+                ProgressView(value: progress) { Text("Загрузка модели…") }
+            } else if case let .failed(message) = model.state {
+                Text(message).font(.footnote)
+                Button("Выбрать модель") { showModels = true }
             } else {
-                Text("Для саммари нужна локальная модель")
+                Text("Фото и текст сохранены. Выберите модель, чтобы составить конспект на устройстве.")
                 Button("Открыть модели") { showModels = true }
             }
         }
@@ -131,18 +140,18 @@ struct NoteDetailView: View {
     private func structure(_ note: Note) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             if !note.summary.isEmpty {
-                Text("Главное").font(AppStyle.heading(22))
+                Text("Ключевые строки").font(AppStyle.heading(22))
                 VStack(alignment: .leading, spacing: 13) {
-                    ForEach(note.summary, id: \.self) { item in
+                    ForEach(Array(note.summary.enumerated()), id: \.offset) { _, item in
                         HStack(alignment: .top, spacing: 10) {
                             if note.summary.count > 1 { Text("•").foregroundStyle(AppStyle.blue).fontWeight(.bold) }
-                            Text(.init(item)).font(.system(size: 15)).foregroundStyle(AppStyle.ink)
+                            Text(verbatim: item).font(.system(size: 15)).foregroundStyle(AppStyle.ink)
                                 .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                         }
                     }
                 }.padding(18).frame(maxWidth: .infinity, alignment: .leading).surface()
             } else if !note.needsSummary {
-                Text("Саммари пока нет").foregroundStyle(AppStyle.secondary)
+                Text("Добавьте текст, чтобы составить конспект.").foregroundStyle(AppStyle.secondary)
             }
             if !note.formulas.isEmpty {
                 Text("Формулы").font(AppStyle.heading(22)).padding(.top, 3)

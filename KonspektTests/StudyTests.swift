@@ -109,31 +109,74 @@ final class StudyTests: XCTestCase {
         XCTAssertEqual(StudyMetrics.streak(cards: [stale], at: now, calendar: calendar), 0)
     }
 
-    func testSessionRequeuesAgainAndFinishesOnGood() {
-        let card = StudyCard(question: "Q", answer: "A")
-        let base = card
-        let viewModel = StudySessionViewModel(title: "Тема", cards: [card], now: { self.now },
-            answer: { _, grade, date in
-                var updated = base
-                updated.progress = StudyScheduler.schedule(base.progress, grade: grade, at: date)
-                return updated
-            })
+    func testAgainWaitsForDueDateAndAllowsOtherCards() {
+        var date = now
+        let first = StudyCard(question: "A", answer: "1")
+        let second = StudyCard(question: "B", answer: "2")
+        var cards = [first.id: first, second.id: second]
+        let session = StudySessionViewModel(title: "Тема", cards: [first, second], now: { date }) { id, grade, time in
+            guard var card = cards[id] else { return nil }
+            card.progress = StudyScheduler.schedule(card.progress, grade: grade, at: time)
+            cards[id] = card
+            return card
+        }
 
-        viewModel.grade(.again)
-        XCTAssertEqual(viewModel.answers, 1)
-        XCTAssertEqual(viewModel.queue.count, 1)
-        XCTAssertEqual(viewModel.completed, 0)
-        XCTAssertFalse(viewModel.finished)
-        XCTAssertEqual(viewModel.current?.id, card.id)
+        session.reveal()
+        session.grade(.again)
+        XCTAssertEqual(session.current?.id, second.id)
+        session.reveal()
+        session.grade(.good)
+        XCTAssertNil(session.current)
+        XCTAssertFalse(session.finished)
+        XCTAssertEqual(session.nextDue, now.addingTimeInterval(60))
+        date = now.addingTimeInterval(59)
+        session.resumeIfDue()
+        XCTAssertNil(session.current)
+        date = now.addingTimeInterval(60)
+        session.resumeIfDue()
+        XCTAssertEqual(session.current?.id, first.id)
+        XCTAssertNil(session.nextDue)
+        session.reveal()
+        session.grade(.good)
+        XCTAssertTrue(session.finished)
+        XCTAssertEqual(session.completed, 2)
+        XCTAssertEqual(session.answers, 3)
+        XCTAssertEqual(session.gradeCount(.again), 1)
+        XCTAssertEqual(session.gradeCount(.good), 2)
+    }
 
-        viewModel.reveal()
-        XCTAssertTrue(viewModel.isRevealed)
-        viewModel.grade(.good)
-        XCTAssertEqual(viewModel.answers, 2)
-        XCTAssertEqual(viewModel.completed, 1)
-        XCTAssertTrue(viewModel.finished)
-        XCTAssertEqual(viewModel.gradeCount(.again), 1)
-        XCTAssertEqual(viewModel.gradeCount(.good), 1)
+    func testFirstGraduationExcludesRelearning() {
+        for phase in CardPhase.allCases {
+            var card = StudyCard(question: "Q", answer: "A", progress: CardProgress(phase: phase))
+            let session = StudySessionViewModel(title: "Тема", cards: [card]) { _, grade, time in
+                card.progress = StudyScheduler.schedule(card.progress, grade: grade, at: time)
+                return card
+            }
+            session.reveal()
+            session.grade(.easy)
+            XCTAssertEqual(session.graduated, phase == .new || phase == .learning ? 1 : 0, phase.rawValue)
+        }
+    }
+
+    func testUnavailableStoreDoesNotRecordAnswer() throws {
+        let file = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try Data().write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let repository = StudyRepository(directory: file, now: now)
+        XCTAssertNotNil(repository.openError)
+        let card = try XCTUnwrap(repository.decks.first?.cards.last)
+        let session = StudySessionViewModel(title: "Тема", cards: [card]) { id, grade, time in
+            repository.answer(cardID: id, grade: grade, at: time)
+        }
+        session.reveal()
+        session.grade(.easy)
+        XCTAssertTrue(session.saveFailed)
+        XCTAssertTrue(session.isRevealed)
+        XCTAssertFalse(session.finished)
+        XCTAssertEqual(session.answers, 0)
+        XCTAssertEqual(session.gradeCount(.easy), 0)
+        XCTAssertEqual(session.current, card)
+        XCTAssertEqual(repository.decks.first?.cards.last, card)
     }
 
     func testRepositoryPersistsAnswerProgress() throws {

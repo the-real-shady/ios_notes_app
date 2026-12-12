@@ -28,6 +28,11 @@ struct StudySessionView: View {
         }
         .background(AppStyle.background.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
+        .alert("Не удалось сохранить ответ", isPresented: $viewModel.saveFailed) {
+            Button("Закрыть", role: .cancel) {}
+        } message: {
+            Text("Карточка осталась открытой. Попробуйте поставить оценку ещё раз.")
+        }
         #if DEBUG
         .onAppear(perform: runDebugActions)
         #endif
@@ -37,22 +42,42 @@ struct StudySessionView: View {
         VStack(spacing: 0) {
             header
             progressBar
-            GeometryReader { proxy in
-                ScrollView {
-                    if let card = viewModel.current {
-                        VStack(spacing: 14) {
-                            LevelBadge(level: card.level)
-                            questionCard(card)
-                            meta(card)
-                        }
-                        .padding(.horizontal, 20)
-                        .padding(.vertical, 16)
-                        .frame(maxWidth: .infinity, minHeight: proxy.size.height, alignment: .center)
-                    }
+            if let due = viewModel.nextDue {
+                Spacer()
+                VStack(spacing: 8) {
+                    Text("Следующее повторение через")
+                    Text(due, style: .timer).monospacedDigit().multilineTextAlignment(.center)
                 }
-                .scrollIndicators(.hidden)
+                .foregroundStyle(AppStyle.secondary)
+                .padding()
+                .task(id: due) {
+                    while !Task.isCancelled {
+                        let delay = due.timeIntervalSinceNow
+                        if delay <= 0 { break }
+                        do { try await Task.sleep(for: .seconds(delay)) }
+                        catch { return }
+                    }
+                    if !Task.isCancelled { viewModel.resumeIfDue() }
+                }
+                Spacer()
+            } else {
+                GeometryReader { proxy in
+                    ScrollView {
+                        if let card = viewModel.current {
+                            VStack(spacing: 14) {
+                                LevelBadge(level: card.level)
+                                questionCard(card)
+                                meta(card)
+                            }
+                            .padding(.horizontal, 20)
+                            .padding(.vertical, 16)
+                            .frame(maxWidth: .infinity, minHeight: proxy.size.height, alignment: .center)
+                        }
+                    }
+                    .scrollIndicators(.hidden)
+                }
+                actions
             }
-            actions
         }
     }
 

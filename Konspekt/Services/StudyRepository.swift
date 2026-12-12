@@ -132,27 +132,20 @@ final class StudyRepository: ObservableObject {
     func answer(cardID: UUID, grade: StudyGrade, at now: Date = .now) -> StudyCard? {
         guard let deckIndex = decks.firstIndex(where: { $0.cards.contains { $0.id == cardID } }),
               let cardIndex = decks[deckIndex].cards.firstIndex(where: { $0.id == cardID }) else { return nil }
-        var updatedDecks = decks
-        var card = updatedDecks[deckIndex].cards[cardIndex]
+        var card = decks[deckIndex].cards[cardIndex]
         card.progress = StudyScheduler.schedule(card.progress, grade: grade, at: now)
-        updatedDecks[deckIndex].cards[cardIndex] = card
-        decks = updatedDecks
-        persist(card)
-        return card
-    }
-
-    private func persist(_ card: StudyCard) {
-        guard let context else { return }
-        let cardID = card.id
+        guard let context else { return nil }
         let descriptor = FetchDescriptor<StoredStudyCard>(predicate: #Predicate { $0.id == cardID })
         do {
-            guard let stored = try context.fetch(descriptor).first else { return }
+            guard let stored = try context.fetch(descriptor).first else { return nil }
             stored.apply(card)
             try context.save()
         } catch {
             context.rollback()
-            openError = "Не удалось сохранить прогресс карточки."
+            return nil
         }
+        decks[deckIndex].cards[cardIndex] = card
+        return card
     }
 
     private static func loadDecks(from context: ModelContext) throws -> [CardDeck] {

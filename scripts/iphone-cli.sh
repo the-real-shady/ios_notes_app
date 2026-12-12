@@ -18,6 +18,14 @@ if [[ $# -eq 2 && "$command" != model-bench-adaptive && "$command" != model-prom
     exit 2
 fi
 case "$command" in
+    photo-e2e)
+        command=scan
+        case "${1:-1}" in
+            1) set -- --photo-e2e --ocr-save ;;
+            2) set -- --photo-e2e --ocr-save --two-pages ;;
+            *) echo "Choose 1 or 2 sample pages." >&2; exit 2 ;;
+        esac
+        ;;
     screenshot)
         [[ $# -eq 1 ]] || { echo "Pass the screenshot output path." >&2; exit 2; }
         exec xcrun devicectl device capture screenshot --device "$device" --destination "$1"

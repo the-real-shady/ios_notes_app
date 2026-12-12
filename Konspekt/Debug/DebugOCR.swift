@@ -6,6 +6,11 @@ import UIKit
 enum DebugOCR {
     static let benchmarkExampleID = UUID(uuidString: "00000000-0000-4000-8000-000000000005")!
 
+    static var testDirectory: URL? {
+        guard ProcessInfo.processInfo.arguments.contains("--photo-e2e") else { return nil }
+        return URL.temporaryDirectory.appendingPathComponent("PhotoE2E")
+    }
+
     static func logSavedScan(_ note: Note) {
         #if targetEnvironment(simulator)
         guard ProcessInfo.processInfo.arguments.contains("--ocr-sample") else { return }
@@ -19,7 +24,25 @@ enum DebugOCR {
 
     static func runSample(into viewModel: ScanViewModel, save: () -> Void) async {
         let arguments = ProcessInfo.processInfo.arguments
-        guard arguments.contains("--ocr-sample"), viewModel.pages.isEmpty else { return }
+        guard viewModel.pages.isEmpty else { return }
+        if testDirectory != nil {
+            let samples = arguments.contains("--two-pages")
+                ? ["OCRBenchmark-ru-lecture-clean", "OCRBenchmark-ru-data-clean"]
+                : ["OCRBenchmark-ru-lecture-clean"]
+            await viewModel.addPages(count: samples.count) { i in
+                guard let url = Bundle.main.url(forResource: samples[i], withExtension: "png") else {
+                    throw CocoaError(.fileNoSuchFile)
+                }
+                return try Data(contentsOf: url)
+            }
+            guard viewModel.pages.count == samples.count else {
+                print("PHOTO_E2E import failed")
+                return
+            }
+            if arguments.contains("--ocr-save") { save() }
+            return
+        }
+        guard arguments.contains("--ocr-sample") else { return }
         await importSample(into: viewModel)
         if arguments.contains("--ocr-save"), !viewModel.pages.isEmpty { save() }
     }

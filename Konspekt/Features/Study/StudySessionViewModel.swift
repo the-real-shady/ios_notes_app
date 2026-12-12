@@ -16,6 +16,13 @@ final class StudySessionViewModel: ObservableObject {
     @Published private(set) var finished = false
     @Published private(set) var elapsed: TimeInterval = 0
 
+    @Published var saveFailed = false
+
+    var nextDue: Date? {
+        guard current == nil else { return nil }
+        return queue.compactMap(\.progress.due).min()
+    }
+
     private let now: () -> Date
     private let answer: (UUID, StudyGrade, Date) -> StudyCard?
 
@@ -28,8 +35,7 @@ final class StudySessionViewModel: ObservableObject {
         self.answer = answer
         self.startedAt = now()
         queue = cards
-        current = cards.first
-        finished = cards.isEmpty
+        selectNext(at: startedAt)
     }
 
     var position: Int { min(completed + 1, initialTotal) }
@@ -49,33 +55,38 @@ final class StudySessionViewModel: ObservableObject {
     }
 
     func grade(_ grade: StudyGrade) {
-        guard let current else { return }
+        guard let current, isRevealed else { return }
         let date = now()
-        let wasLearning = current.progress.phase.isLearning
+        guard let updated = answer(current.id, grade, date) else {
+            saveFailed = true
+            return
+        }
+
+        saveFailed = false
         tallies[grade, default: 0] += 1
         answers += 1
-
-        let updated: StudyCard
-        if let saved = answer(current.id, grade, date) {
-            updated = saved
-        } else {
-            var fallback = current
-            fallback.progress = StudyScheduler.schedule(current.progress, grade: grade, at: date)
-            updated = fallback
-        }
-
-        var nextQueue = queue
-        if !nextQueue.isEmpty { nextQueue.removeFirst() }
+        queue.removeAll { $0.id == current.id }
         if StudyScheduler.returnsWithinSession(updated.progress, at: date) {
-            nextQueue.append(updated)
+            queue.append(updated)
         } else {
             completed += 1
-            if wasLearning, updated.progress.phase == .review { graduated += 1 }
+            if (current.progress.phase == .new || current.progress.phase == .learning),
+               updated.progress.phase == .review {
+                graduated += 1
+            }
         }
-        queue = nextQueue
-        self.current = nextQueue.first
         isRevealed = false
-        if nextQueue.isEmpty {
+        selectNext(at: date)
+    }
+
+    func resumeIfDue() {
+        guard current == nil, !finished else { return }
+        selectNext(at: now())
+    }
+
+    private func selectNext(at date: Date) {
+        current = queue.first { $0.progress.phase == .new || ($0.progress.due ?? .distantPast) <= date }
+        if queue.isEmpty {
             finished = true
             elapsed = date.timeIntervalSince(startedAt)
         }

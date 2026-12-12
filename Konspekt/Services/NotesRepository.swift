@@ -74,10 +74,12 @@ final class NotesRepository: ObservableObject {
         }
     }
 
-    func addScan(_ pages: [ScannedPage]) throws -> Note {
-        let text = pages.map(\.text).filter { !$0.isEmpty }.joined(separator: "\n\n")
+    func addScan(_ pages: [ScannedPage], title customTitle: String = "") throws -> Note {
+        guard !pages.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
+        let text = pages.map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: "\n\n")
         let title = text.split(whereSeparator: \.isNewline).first.map { String($0.prefix(65)) }
-        let note = Note(title: title ?? "Новый конспект", subject: "Без предмета", pageCount: pages.count,
+        let name = customTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let note = Note(title: name.isEmpty ? (title ?? "Новый конспект") : name, subject: "Без предмета", pageCount: pages.count,
                         updatedLabel: "только что", summary: [], rawText: text,
                         needsSummary: !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         let saved = try insert(note, images: pages.map(\.image))
@@ -114,17 +116,17 @@ final class NotesRepository: ObservableObject {
         }
     }
 
-    func saveSummary(_ summary: String, for id: UUID, source: String) throws {
+    func saveSummary(_ summary: [String], for id: UUID, source: String) throws {
         guard let context else { throw CocoaError(.fileWriteUnknown) }
         guard let index = notes.firstIndex(where: { $0.id == id }),
               notes[index].needsSummary, notes[index].rawText == source else { return }
         let descriptor = FetchDescriptor<StoredNote>(predicate: #Predicate { $0.id == id })
         guard let stored = try context.fetch(descriptor).first else { throw CocoaError(.fileWriteUnknown) }
         do {
-            stored.summary = [summary]
+            stored.summary = summary
             stored.needsSummary = false
             try context.save()
-            notes[index].summary = [summary]
+            notes[index].summary = summary
             notes[index].needsSummary = false
         } catch {
             context.rollback()
