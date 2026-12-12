@@ -38,10 +38,3 @@ struct NoteFormula: Identifiable, Hashable, Codable {
         self.page = page
     }
 }
-
-struct StudyCard: Identifiable, Hashable {
-    let id = UUID()
-    var question: String
-    var answer: String
-    var noteID: UUID
-}

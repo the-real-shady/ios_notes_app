@@ -30,12 +30,4 @@ final class PrototypeTests: XCTestCase {
         XCTAssertEqual(restored.pageCount, 2)
         XCTAssertEqual(try restored.originals.map { try Data(contentsOf: $0) }, [Data([1]), Data([2])])
     }
-
-    func testFlashcardAdvancesAndHidesAnswer() {
-        let model = StudyViewModel()
-        model.isRevealed = true
-        model.next(count: 3)
-        XCTAssertEqual(model.index, 1)
-        XCTAssertFalse(model.isRevealed)
-    }
 }
