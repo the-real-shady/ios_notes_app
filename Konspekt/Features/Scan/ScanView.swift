@@ -68,13 +68,13 @@ struct ScanView: View {
                             .frame(maxWidth: .infinity, minHeight: 34)
                     }
                     .buttonStyle(.borderedProminent)
+                    .tint(AppStyle.solidBlue)
                     .disabled(viewModel.isImporting)
                     .padding(.horizontal, 20).padding(.vertical, 10)
                     .background(AppStyle.background)
                 }
             }
         }
-        .environment(\.colorScheme, .light)
         .onDisappear { importTask?.cancel() }
         .sheet(item: $editing) { page in
             PageEditor(page: page, save: viewModel.update)
@@ -134,6 +134,7 @@ struct ScanView: View {
                         .foregroundStyle(.white)
                 }
                 .buttonStyle(.borderedProminent)
+                .tint(AppStyle.solidBlue)
             }
             #endif
             PhotosPicker(selection: $photos, maxSelectionCount: 20, selectionBehavior: .ordered, matching: .images) {

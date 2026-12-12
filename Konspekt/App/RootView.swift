@@ -183,14 +183,14 @@ private struct AppTabBar: View {
             }
             .padding(5)
             .background(.ultraThinMaterial, in: Capsule())
-            .overlay(Capsule().stroke(.white.opacity(0.9), lineWidth: 1))
+            .overlay(Capsule().stroke(AppStyle.tabBarStroke, lineWidth: 1))
             .shadow(color: .black.opacity(0.07), radius: 14, y: 5)
 
             Button { showScan = true } label: {
                 Image(systemName: "viewfinder").font(.system(size: 24, weight: .semibold))
                     .foregroundStyle(.white).frame(width: 66, height: 66)
-                    .background(AppStyle.blue, in: Circle())
-                    .shadow(color: AppStyle.blue.opacity(0.25), radius: 12, y: 6)
+                    .background(AppStyle.solidBlue, in: Circle())
+                    .shadow(color: AppStyle.solidBlue.opacity(0.25), radius: 12, y: 6)
             }
             .accessibilityLabel("Сканировать конспект")
         }

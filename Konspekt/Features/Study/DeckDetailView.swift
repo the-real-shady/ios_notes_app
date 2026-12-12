@@ -135,10 +135,10 @@ struct DeckDetailView: View {
                                 .monospacedDigit()
                         }
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(isSelected ? .white : AppStyle.ink)
+                        .foregroundStyle(isSelected ? AppStyle.selectionText : AppStyle.ink)
                         .padding(.horizontal, 14)
                         .frame(height: 38)
-                        .background(isSelected ? AppStyle.ink : .white, in: Capsule())
+                        .background(isSelected ? AppStyle.selectionFill : AppStyle.surface, in: Capsule())
                         .overlay(Capsule().stroke(isSelected ? .clear : AppStyle.border))
                     }
                     .buttonStyle(.plain)
@@ -255,7 +255,7 @@ struct DeckDetailView: View {
                     .padding(.horizontal, 20)
                     .frame(maxWidth: .infinity)
                     .frame(height: 54)
-                    .background(queue.isEmpty ? AppStyle.pale : AppStyle.blue, in: Capsule())
+                    .background(queue.isEmpty ? AppStyle.pale : AppStyle.solidBlue, in: Capsule())
                 }
                 .buttonStyle(.plain)
                 .disabled(queue.isEmpty)

@@ -42,7 +42,6 @@ struct LocalModelSettingsView: View {
                 }
             }
         }
-        .environment(\.colorScheme, .light)
     }
 
     private func modelCard(_ model: LocalModel) -> some View {
@@ -73,6 +72,7 @@ struct LocalModelSettingsView: View {
                     Text("Проверить модель").foregroundStyle(.white)
                 }
                     .buttonStyle(.borderedProminent)
+                    .tint(AppStyle.solidBlue)
                     .disabled(viewModel.isBusy)
                 if let response = viewModel.testResponse { Text(response).textSelection(.enabled) }
                 if viewModel.isTesting {

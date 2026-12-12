@@ -206,7 +206,7 @@ struct StudySessionView: View {
                     .foregroundStyle(.white)
                     .frame(maxWidth: .infinity)
                     .frame(height: 54)
-                    .background(AppStyle.blue, in: Capsule())
+                    .background(AppStyle.solidBlue, in: Capsule())
                 }
                 .buttonStyle(.plain)
             }
@@ -232,7 +232,6 @@ struct StudySessionView: View {
                     .minimumScaleFactor(0.8)
                 Text(viewModel.preview(grade))
                     .font(.system(size: 10, weight: .semibold))
-                    .opacity(0.8)
                     .monospacedDigit()
             }
             .foregroundStyle(.white)
@@ -304,7 +303,7 @@ struct StudySessionView: View {
                             .foregroundStyle(.white)
                             .frame(maxWidth: .infinity)
                             .frame(height: 54)
-                            .background(AppStyle.blue, in: Capsule())
+                            .background(AppStyle.solidBlue, in: Capsule())
                     }
                     .buttonStyle(.plain)
                     Text("Прогресс сохранён — новые интервалы появятся в наборе.")
