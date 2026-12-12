@@ -4,11 +4,12 @@ import SwiftUI
 
 struct DebugControls: ViewModifier {
     let repository: NotesRepository
+    let study: StudyRepository
     let modelManager: LocalModelViewModel
     @Binding var selection: AppTab
     @Binding var showScan: Bool
     @Binding var showModels: Bool
-    @Binding var path: [UUID]
+    @Binding var path: NavigationPath
     @State private var didHandleLaunchCommand = false
     @State private var clickObserver: CLIClickObserver?
 
@@ -30,6 +31,8 @@ struct DebugControls: ViewModifier {
         case "controls": registerCLIClicks()
         case "library": selection = .library
         case "study": selection = .study
+        case "study-deck": openFirstDeck()
+        case "study-session": startFirstSession()
         case "settings": selection = .settings
         case "scan": showScan = true
         case "model-scan-bench":
@@ -38,7 +41,7 @@ struct DebugControls: ViewModifier {
         #if targetEnvironment(simulator)
         case "ocr-example":
             let id = DebugOCR.benchmarkExampleID
-            if repository.note(id: id) != nil { path = [id] }
+            if repository.note(id: id) != nil { path = NavigationPath(); path.append(id) }
         #endif
         case "models", "model-load", "model-check", "model-bench", "model-bench-adaptive", "model-prompt":
             selection = .settings
@@ -118,7 +121,7 @@ struct DebugControls: ViewModifier {
     @MainActor
     private func registerCLIClicks() {
         let controls = [
-            "library", "study", "settings", "scan", "models", "done",
+            "library", "study", "study.deck.first", "study.session", "settings", "scan", "models", "done",
             "note.first", "model.load.1.7b", "model.load.2b", "model.check", "model.unload"
         ]
         clickObserver = CLIClickObserver(controls: controls) { control in
@@ -134,7 +137,7 @@ struct DebugControls: ViewModifier {
         case "done":
             showModels = false
             showScan = false
-            path = []
+            path = NavigationPath()
         case "model.load.1.7b", "model.load.2b":
             guard showModels else { return }
             let id = control == "model.load.2b" ? "mlx-community/Qwen3.5-2B-4bit" : "mlx-community/Qwen3-1.7B-4bit"
@@ -147,19 +150,51 @@ struct DebugControls: ViewModifier {
             if showModels { modelManager.unload() }
         default:
             guard !showModels, !showScan else { return }
-            path = []
+            path = NavigationPath()
             switch control {
             case "library": selection = .library
             case "study": selection = .study
             case "settings": selection = .settings
             case "scan": showScan = true
+            case "study.deck.first": openFirstDeck()
+            case "study.session": startFirstSession()
             case "models":
                 if selection == .settings { showModels = true }
             case "note.first":
-                if selection == .library, let note = repository.notes.first { path = [note.id] }
+                if selection == .library, let note = repository.notes.first {
+                    path = NavigationPath()
+                    path.append(note.id)
+                }
             default: break
             }
         }
+    }
+
+    @MainActor
+    private func openFirstDeck() {
+        selection = .study
+        guard let deck = study.decks.first else {
+            print("KONSPEKT_CLI study-error=no-decks")
+            return
+        }
+        path = NavigationPath()
+        path.append(StudyDeckRoute(deckID: deck.id))
+    }
+
+    @MainActor
+    private func startFirstSession() {
+        selection = .study
+        guard let deck = study.decks.first else {
+            print("KONSPEKT_CLI study-error=no-decks")
+            return
+        }
+        let cards = StudyMetrics.queue(for: deck)
+        guard !cards.isEmpty else {
+            print("KONSPEKT_CLI study-error=empty-queue")
+            return
+        }
+        path = NavigationPath()
+        path.append(StudySessionRoute(title: deck.title, cards: cards))
     }
 
 }

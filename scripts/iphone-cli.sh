@@ -25,12 +25,12 @@ case "$command" in
     click)
         [[ $# -eq 1 ]] || { echo "Pass a control name." >&2; exit 2; }
         case "$1" in
-            library|study|settings|scan|models|done|note.first|model.load.1.7b|model.load.2b|model.check|model.unload) ;;
+            library|study|study.deck.first|study.session|settings|scan|models|done|note.first|model.load.1.7b|model.load.2b|model.check|model.unload) ;;
             *) echo "Unknown control: $1" >&2; exit 2 ;;
         esac
         exec xcrun devicectl device notification post --device "$device" --name "online.nandt.konspekt.cli.$1"
         ;;
-    controls|library|study|settings|scan|models)
+    controls|library|study|study-deck|study-session|settings|scan|models)
         if [[ $# -ne 0 ]]; then
             echo "This command does not accept a model ID." >&2
             exit 2

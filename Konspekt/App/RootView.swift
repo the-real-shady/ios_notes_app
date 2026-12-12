@@ -15,7 +15,7 @@ struct RootView: View {
     @StateObject private var services = RootServices()
 
     var body: some View {
-        RootContent(repository: services.repository, model: services.model,
+        RootContent(repository: services.repository, study: services.study, model: services.model,
                     modelManager: services.modelManager, summaryQueue: services.summaryQueue)
     }
 }
@@ -23,12 +23,14 @@ struct RootView: View {
 @MainActor
 private final class RootServices: ObservableObject {
     let repository: NotesRepository
+    let study: StudyRepository
     let model: LocalModelSession
     let modelManager: LocalModelViewModel
     let summaryQueue: SummaryQueue
 
     init() {
         repository = NotesRepository()
+        study = StudyRepository()
         model = LocalModelSession()
         modelManager = LocalModelViewModel(model: model)
         summaryQueue = SummaryQueue(repository: repository, model: model)
@@ -37,6 +39,7 @@ private final class RootServices: ObservableObject {
 
 private struct RootContent: View {
     @ObservedObject var repository: NotesRepository
+    @ObservedObject var study: StudyRepository
     @ObservedObject var model: LocalModelSession
     let modelManager: LocalModelViewModel
     @ObservedObject var summaryQueue: SummaryQueue
@@ -44,14 +47,14 @@ private struct RootContent: View {
     @State private var selection: AppTab = .library
     @State private var showScan = false
     @State private var showModels = false
-    @State private var path: [UUID] = []
+    @State private var path = NavigationPath()
 
     var body: some View {
         NavigationStack(path: $path) {
             Group {
                 switch selection {
                 case .library: LibraryView(repository: repository)
-                case .study: StudyView(repository: repository)
+                case .study: StudyView(study: study)
                 case .settings: SettingsView(showModels: $showModels)
                 }
             }
@@ -67,6 +70,12 @@ private struct RootContent: View {
                 NoteDetailView(noteID: id, repository: repository, model: model,
                                summaryQueue: summaryQueue, showModels: $showModels)
             }
+            .navigationDestination(for: StudyDeckRoute.self) { route in
+                DeckDetailView(deckID: route.deckID, repository: study)
+            }
+            .navigationDestination(for: StudySessionRoute.self) { route in
+                StudySessionView(route: route, repository: study)
+            }
         }
         .sheet(isPresented: $showScan) {
             ScanView { pages in
@@ -76,7 +85,8 @@ private struct RootContent: View {
                 #endif
                 selection = .library
                 showScan = false
-                path = [note.id]
+                path = NavigationPath()
+                path.append(note.id)
             }
         }
         .sheet(isPresented: $showModels) {
@@ -101,7 +111,7 @@ private struct RootContent: View {
         }
         #if DEBUG
         .modifier(DebugControls(
-            repository: repository, modelManager: modelManager, selection: $selection,
+            repository: repository, study: study, modelManager: modelManager, selection: $selection,
             showScan: $showScan, showModels: $showModels, path: $path
         ))
         #endif
@@ -118,7 +128,7 @@ private struct RootContent: View {
             case (_, true): "Готовим саммари"
             case (_, false): "Готовим саммари · \(queueCount)"
             }
-            Button { path = [note.id] } label: {
+            Button { path = NavigationPath(); path.append(note.id) } label: {
                 Label(label, systemImage: active == nil ? "clock" : "hourglass")
                     .font(.footnote.weight(.semibold))
                     .lineLimit(1)
