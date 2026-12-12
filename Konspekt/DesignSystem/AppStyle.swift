@@ -9,6 +9,10 @@ enum AppStyle {
     static let border = Color(hex: 0xE7E5DD)
     static let pale = Color(hex: 0xEEECE2)
     static let yellow = Color(hex: 0xF8DC4C)
+    static let green = Color(hex: 0x2E8B62)
+    static let amber = Color(hex: 0xE09A1B)
+    static let coral = Color(hex: 0xD9534F)
+    static let slate = Color(hex: 0x9AA0AC)
 
     static func heading(_ size: CGFloat) -> Font {
         .system(size: size, weight: .bold, design: .serif)
