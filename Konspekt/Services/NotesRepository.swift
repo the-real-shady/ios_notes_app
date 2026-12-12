@@ -80,7 +80,7 @@ final class NotesRepository: ObservableObject {
         let title = text.split(whereSeparator: \.isNewline).first.map { String($0.prefix(65)) }
         let name = customTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         let note = Note(title: name.isEmpty ? (title ?? "Новый конспект") : name, subject: "Без предмета", pageCount: pages.count,
-                        updatedLabel: "только что", summary: [], rawText: text,
+                        updatedLabel: "только что", summary: [], formulas: ScanText.formulas(in: pages.map(\.text)), rawText: text,
                         needsSummary: !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         let saved = try insert(note, images: pages.map(\.image))
         notes.insert(saved, at: 0)
@@ -95,12 +95,19 @@ final class NotesRepository: ObservableObject {
         let descriptor = FetchDescriptor<StoredNote>(predicate: #Predicate { $0.id == id })
         var updated = notes[index]
         updated.rawText = text
+        let previous = Dictionary(grouping: updated.formulas, by: \.text)
+        updated.formulas = ScanText.formulas(in: [text]).map { formula in
+            let matches = previous[formula.text] ?? []
+            let page = updated.pageCount == 1 ? 1 : (matches.count == 1 ? matches[0].page : 0)
+            return NoteFormula(text: formula.text, page: page)
+        }
         updated.summary = []
         updated.needsSummary = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         updated.updatedLabel = "только что"
         do {
             if let stored = try context.fetch(descriptor).first {
                 stored.rawText = text
+                stored.formulaData = try JSONEncoder().encode(updated.formulas)
                 stored.summary = []
                 stored.needsSummary = updated.needsSummary
                 stored.updatedAt = .now
