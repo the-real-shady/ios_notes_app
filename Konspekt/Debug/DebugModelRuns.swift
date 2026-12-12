@@ -55,7 +55,7 @@ enum DebugModelRuns {
                 var info: GenerateCompletionInfo?
                 let duty = try await runtime.generate(
                     for: prompt, images: [.url(url)],
-                    imagePixelBudget: 1_003_520, maxTokens: limit, temperature: 0, transformer: scan
+                    imagePixelBudget: 1_003_520, maxTokens: limit, transformer: scan
                 ) { event in
                     switch event {
                     case .chunk(let text) where !text.isEmpty:

@@ -35,8 +35,14 @@ struct ScanGeneration: GenerationTransformer {
     let period = OSAllocatedUnfairLock(initialState: 0)
 
     func configure(_ parameters: inout GenerateParameters) {
-        parameters.repetitionPenalty = 1.01
-        parameters.repetitionContextSize = 64
+        parameters.temperature = 0.7
+        parameters.topP = 0.8
+        parameters.topK = 20
+        parameters.minP = 0
+        parameters.repetitionPenalty = nil
+        parameters.presencePenalty = 1.0
+        parameters.presenceContextSize = 64
+        parameters.seed = 42
     }
 
     func makeHandler(wrapping base: TextToolTokenLoopHandler) -> Handler {
