@@ -28,7 +28,15 @@ private final class RootServices: ObservableObject {
     let summaryQueue: SummaryQueue
 
     init() {
+        #if DEBUG
+        if let directory = DebugOCR.testDirectory {
+            repository = NotesRepository(directory: directory, includeExamples: false)
+        } else {
+            repository = NotesRepository()
+        }
+        #else
         repository = NotesRepository()
+        #endif
         model = LocalModelSession()
         modelManager = LocalModelViewModel(model: model)
         summaryQueue = SummaryQueue(repository: repository, model: model)
@@ -69,8 +77,8 @@ private struct RootContent: View {
             }
         }
         .sheet(isPresented: $showScan) {
-            ScanView { pages in
-                let note = try repository.addScan(pages)
+            ScanView { pages, title in
+                let note = try repository.addScan(pages, title: title)
                 #if DEBUG
                 DebugOCR.logSavedScan(note)
                 #endif
@@ -86,6 +94,11 @@ private struct RootContent: View {
         .onChange(of: scenePhase, initial: true) { _, phase in
             if phase == .active { startSummaries() }
             else { summaryQueue.pause() }
+        }
+        .task(id: scenePhase == .active && !summaryQueue.pending.isEmpty) {
+            guard scenePhase == .active, !summaryQueue.pending.isEmpty else { return }
+            await model.restoreInstalled()
+            startSummaries()
         }
         .onChange(of: repository.notes) { startSummaries() }
         .onChange(of: model.canGenerate) { startSummaries() }
@@ -114,9 +127,11 @@ private struct RootContent: View {
         if let note = active ?? waiting.first {
             let queueCount = "В очереди: \(waiting.count)"
             let label: String = switch (active, waiting.isEmpty) {
+            case (nil, _) where model.isRestoring: "Подготовка модели…"
+            case (nil, _) where model.state == .idle: "Выбрать модель для конспекта"
             case (nil, _): queueCount
-            case (_, true): "Готовим саммари"
-            case (_, false): "Готовим саммари · \(queueCount)"
+            case (_, true): "Готовим конспект"
+            case (_, false): "Готовим конспект · \(queueCount)"
             }
             Button { path = [note.id] } label: {
                 Label(label, systemImage: active == nil ? "clock" : "hourglass")

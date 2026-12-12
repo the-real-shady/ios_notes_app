@@ -33,7 +33,8 @@ struct LocalModel: Identifiable, Decodable, Equatable, Sendable {
 @MainActor
 protocol LocalModelRuntime {
     func load(_ model: LocalModel, progress: @escaping @Sendable (Double) -> Void) async throws
-    func respond(to prompt: String, onChunk: @escaping @MainActor (String) -> Void) async throws
+    func respond(to prompt: String, selectionOnly: Bool, onChunk: @escaping @MainActor (String) -> Void) async throws
+    func loadInstalled() async throws -> LocalModel?
     func unload()
     func remove(_ model: LocalModel) async throws
 }
@@ -52,7 +53,27 @@ final class MLXLocalModelRuntime: LocalModelRuntime {
         guard #available(iOS 18, *) else { throw LocalModelError.unsupportedSystem }
         container = nil
         let directory = try await store.download(model, progress: progress)
+        try await loadTextModel(from: directory)
+        #endif
+    }
+
+    func loadInstalled() async throws -> LocalModel? {
+        #if !targetEnvironment(simulator)
+        guard #available(iOS 18, *) else { return nil }
+        for model in LocalModel.available {
+            if let directory = try await store.installedDirectory(for: model) {
+                try await loadTextModel(from: directory)
+                return model
+            }
+        }
+        #endif
+        return nil
+    }
+
+    private func loadTextModel(from directory: URL) async throws {
+        #if !targetEnvironment(simulator)
         try await GPUDutyCycle.waitUntilCool()
+        try Task.checkCancellation()
         container = try await LLMModelFactory.shared.loadContainer(
             from: directory,
             using: #huggingFaceTokenizerLoader()
@@ -75,8 +96,12 @@ final class MLXLocalModelRuntime: LocalModelRuntime {
     }
     #endif
 
-    func respond(to prompt: String, onChunk: @escaping @MainActor (String) -> Void) async throws {
-        try await generate(for: prompt) { event in
+    func respond(to prompt: String, selectionOnly: Bool, onChunk: @escaping @MainActor (String) -> Void) async throws {
+        try await generate(
+            for: prompt,
+            maxTokens: selectionOnly ? 96 : Self.responseTokenLimit,
+            temperature: selectionOnly ? 0 : 0.6
+        ) { event in
             if case let .chunk(text) = event, !text.isEmpty { onChunk(text) }
         }
     }

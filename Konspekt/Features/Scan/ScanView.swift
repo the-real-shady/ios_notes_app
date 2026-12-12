@@ -3,9 +3,11 @@ import SwiftUI
 import VisionKit
 
 struct ScanView: View {
-    var onSave: ([ScannedPage]) throws -> Void
+    var onSave: ([ScannedPage], String) throws -> Void
     @StateObject private var viewModel = ScanViewModel()
     @State private var photos: [PhotosPickerItem] = []
+    @State private var editing: ScannedPage?
+    @State private var importTask: Task<Void, Never>?
     @State private var showCamera = false
     @Environment(\.dismiss) private var dismiss
 
@@ -13,7 +15,7 @@ struct ScanView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    Text("Сканировать").font(AppStyle.heading(34)).accessibilityAddTraits(.isHeader)
+                    Text("Новый конспект").font(AppStyle.heading(34)).accessibilityAddTraits(.isHeader)
                     if viewModel.pages.isEmpty {
                         VStack(spacing: 12) {
                             Image(systemName: "doc.viewfinder")
@@ -25,10 +27,19 @@ struct ScanView: View {
                         }
                         .frame(maxWidth: .infinity).padding(28).surface()
                     }
+                    if !viewModel.pages.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Название").font(.subheadline.weight(.semibold))
+                            TextField(viewModel.suggestedTitle, text: $viewModel.title)
+                                .submitLabel(.done).padding(14).surface()
+                        }
+                        Text("Нажмите на страницу, чтобы проверить текст.")
+                            .font(.footnote).foregroundStyle(AppStyle.secondary)
+                    }
                     ForEach(Array(viewModel.pages.enumerated()), id: \.element.id) { index, page in
                         pageRow(page, number: index + 1)
                     }
-                    if viewModel.isImporting { ProgressView("Распознаём текст…") }
+
                     if let error = viewModel.error {
                         Text(error).font(.footnote).foregroundStyle(.red)
                     }
@@ -41,13 +52,19 @@ struct ScanView: View {
             }
             .background(AppStyle.background.ignoresSafeArea())
             .navigationBarTitleDisplayMode(.inline)
+            .scrollDismissesKeyboard(.interactively)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { dismiss() } }
             }
             .safeAreaInset(edge: .bottom) {
-                if !viewModel.pages.isEmpty {
+                if let progress = viewModel.progress {
+                    ProgressView(value: Double(progress.current - 1), total: Double(progress.total)) {
+                        Text("Распознаём страницу \(progress.current) из \(progress.total)")
+                    }
+                    .padding(20).background(AppStyle.background)
+                } else if !viewModel.pages.isEmpty {
                     Button { save() } label: {
-                        Text("Сохранить конспект").fontWeight(.semibold)
+                        Text(viewModel.pages.allSatisfy { $0.text.isEmpty } ? "Сохранить фото" : "Создать конспект").fontWeight(.semibold)
                             .frame(maxWidth: .infinity, minHeight: 34)
                     }
                     .buttonStyle(.borderedProminent)
@@ -58,9 +75,13 @@ struct ScanView: View {
             }
         }
         .environment(\.colorScheme, .light)
+        .onDisappear { importTask?.cancel() }
+        .sheet(item: $editing) { page in
+            PageEditor(page: page, save: viewModel.update)
+        }
         .onChange(of: photos) { _, selected in
             guard !selected.isEmpty else { return }
-            Task {
+            importTask = Task {
                 await viewModel.addPages(count: selected.count) { index in
                     guard let data = try await selected[index].loadTransferable(type: Data.self) else {
                         throw CocoaError(.fileReadCorruptFile)
@@ -76,7 +97,7 @@ struct ScanView: View {
                 switch result {
                 case let .success(scan):
                     guard let scan else { return }
-                    Task {
+                    importTask = Task {
                         await viewModel.addPages(count: scan.pageCount) { index in
                             guard let data = scan.imageOfPage(at: index).jpegData(compressionQuality: 0.9) else {
                                 throw CocoaError(.fileReadCorruptFile)
@@ -96,14 +117,15 @@ struct ScanView: View {
 
     private func save() {
         do {
-            try onSave(viewModel.pages)
+            try onSave(viewModel.pages, viewModel.title)
         } catch {
             viewModel.error = "Не удалось сохранить конспект. Проверьте свободное место и попробуйте ещё раз."
         }
     }
 
     private var sourceButtons: some View {
-        VStack(spacing: 10) {
+        let photoLabel = viewModel.pages.isEmpty ? "Выбрать фото" : "Добавить фото"
+        return VStack(spacing: 10) {
             #if !targetEnvironment(simulator)
             if VNDocumentCameraViewController.isSupported {
                 Button { showCamera = true } label: {
@@ -115,7 +137,7 @@ struct ScanView: View {
             }
             #endif
             PhotosPicker(selection: $photos, maxSelectionCount: 20, selectionBehavior: .ordered, matching: .images) {
-                Label("Выбрать фото", systemImage: "photo.on.rectangle")
+                Label(photoLabel, systemImage: "photo.on.rectangle")
                     .frame(maxWidth: .infinity, minHeight: 30)
             }
             .buttonStyle(.bordered)
@@ -128,27 +150,64 @@ struct ScanView: View {
     }
 
     private func pageRow(_ page: ScannedPage, number: Int) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            if let image = UIImage(data: page.image) {
-                Image(uiImage: image).resizable().scaledToFit()
-                    .frame(width: 56, height: 70).accessibilityHidden(true)
-            }
-            VStack(alignment: .leading, spacing: 5) {
-                Text("Страница \(number)").font(.headline)
-                Text(page.text.isEmpty ? "Текст не найден" : page.text)
-                    .font(.subheadline).foregroundStyle(AppStyle.secondary).lineLimit(4)
-            }
-            Spacer(minLength: 0)
-            Button { viewModel.remove(page) } label: {
-                Image(systemName: "xmark").frame(width: 44, height: 44)
-            }
-            .accessibilityLabel("Убрать страницу \(number)")
-            .disabled(viewModel.isImporting)
+        HStack(spacing: 10) {
+            Button { editing = page } label: {
+                HStack(spacing: 12) {
+                    if let image = UIImage(data: page.image) {
+                        Image(uiImage: image).resizable().scaledToFit()
+                            .frame(width: 56, height: 74).accessibilityHidden(true)
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Страница \(number)").font(.headline)
+                        Text(page.text.isEmpty ? "Текст не найден. Добавить вручную" : page.text)
+                            .font(.subheadline).foregroundStyle(page.text.isEmpty ? AppStyle.blue : AppStyle.secondary)
+                            .lineLimit(3).multilineTextAlignment(.leading)
+                    }
+                    Spacer(minLength: 0)
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain)
+            Menu {
+                Button("Выше", systemImage: "arrow.up") { viewModel.move(number - 1, by: -1) }
+                    .disabled(number == 1)
+                Button("Ниже", systemImage: "arrow.down") { viewModel.move(number - 1, by: 1) }
+                    .disabled(number == viewModel.pages.count)
+                Button("Убрать", systemImage: "trash", role: .destructive) { viewModel.remove(page) }
+            } label: {
+                Image(systemName: "ellipsis").frame(width: 44, height: 44)
+            }.accessibilityLabel("Действия со страницей \(number)")
         }
+        .disabled(viewModel.isImporting)
         .padding(14).surface()
     }
+}
 
+private struct PageEditor: View {
+    @State var page: ScannedPage
+    let save: (ScannedPage) -> Void
+    @Environment(\.dismiss) private var dismiss
 
+    var body: some View {
+        NavigationStack {
+            VStack {
+                if let image = UIImage(data: page.image) {
+                    Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: 240)
+                }
+                TextEditor(text: $page.text).padding(.horizontal)
+            }
+            .navigationTitle("Проверить текст")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Отмена") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Готово") {
+                        page.text = page.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                        save(page)
+                        dismiss()
+                    }
+                }
+            }
+        }
+    }
 }
 
 private struct DocumentCamera: UIViewControllerRepresentable {

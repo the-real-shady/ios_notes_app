@@ -13,6 +13,7 @@ final class LocalModelSession: ObservableObject {
     @Published private var isGenerating = false
     @Published private var isRemoving = false
     private let runtime: any LocalModelRuntime
+    @Published private(set) var isRestoring = false
     private var operationID = UUID()
 
     init(runtime: (any LocalModelRuntime)? = nil) {
@@ -21,12 +22,25 @@ final class LocalModelSession: ObservableObject {
 
     var isBusy: Bool {
         if case .loading = state { return true }
-        return isGenerating || isRemoving
+        return isGenerating || isRemoving || isRestoring
     }
 
     var canGenerate: Bool {
         if case .ready = state { return !isBusy }
         return false
+    }
+
+    func restoreInstalled() async {
+        guard state == .idle, !isBusy else { return }
+        isRestoring = true
+        defer { isRestoring = false }
+        do {
+            if let installed = try await runtime.loadInstalled() { state = .ready(installed) }
+        } catch is CancellationError {
+            return
+        } catch {
+            state = .failed(error.localizedDescription)
+        }
     }
 
     func load(_ model: LocalModel) async {
@@ -48,13 +62,13 @@ final class LocalModelSession: ObservableObject {
         }
     }
 
-    func respond(to prompt: String, onChunk: @escaping @MainActor (String) -> Void) async throws {
+    func respond(to prompt: String, selectionOnly: Bool = false, onChunk: @escaping @MainActor (String) -> Void) async throws {
         guard case .ready = state else { throw LocalModelError.notLoaded }
         guard !isBusy else { throw LocalModelError.busy }
         try Task.checkCancellation()
         isGenerating = true
         defer { isGenerating = false }
-        try await runtime.respond(to: prompt, onChunk: onChunk)
+        try await runtime.respond(to: prompt, selectionOnly: selectionOnly, onChunk: onChunk)
     }
 
     func unload() {
