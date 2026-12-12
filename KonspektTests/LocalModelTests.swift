@@ -233,8 +233,9 @@ final class LocalModelTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let repository = NotesRepository(directory: directory, includeExamples: false)
-        let first = try repository.addScan([ScannedPage(image: Data(), text: "Первая лекция")])
-        let second = try repository.addScan([ScannedPage(image: Data(), text: "Вторая лекция")])
+        let intro = String(repeating: "Здесь подробно разбираются свойства сходящихся числовых рядов.\n", count: 3)
+        let first = try repository.addScan([ScannedPage(image: Data(), text: intro + "Первая лекция.")])
+        let second = try repository.addScan([ScannedPage(image: Data(), text: intro + "Вторая лекция.")])
         let runtime = FakeModelRuntime()
         let model = LocalModelSession(runtime: runtime)
         let queue = SummaryQueue(repository: repository, model: model)
@@ -247,11 +248,11 @@ final class LocalModelTests: XCTestCase {
         await worker.value
 
         XCTAssertEqual(runtime.prompts.count, 2)
-        XCTAssertTrue(runtime.prompts[0].hasSuffix("Первая лекция"))
-        XCTAssertTrue(runtime.prompts[1].hasSuffix("Вторая лекция"))
+        XCTAssertTrue(runtime.prompts[0].hasSuffix("Первая лекция."))
+        XCTAssertTrue(runtime.prompts[1].hasSuffix("Вторая лекция."))
         XCTAssertTrue(queue.pending.isEmpty)
         let reopened = NotesRepository(directory: directory, includeExamples: false)
-        XCTAssertEqual(reopened.note(id: second.id)?.summary, ["Вторая лекция"])
+        XCTAssertEqual(reopened.note(id: second.id)?.summary, ["Вторая лекция."])
         XCTAssertEqual(reopened.note(id: second.id)?.needsSummary, false)
     }
 
@@ -288,11 +289,14 @@ final class LocalModelTests: XCTestCase {
         XCTAssertEqual(try result.originals.map { try Data(contentsOf: $0) }, Array(images.reversed()))
     }
 
-    func testSelectionUsesSourceOrderAndRejectsInvalidIndices() {
-        let lines = ["A", "B", "C"]
-        XCTAssertEqual(SummaryQueue.highlights(lines, selection: "[3, 0, 1, 3, 42]"), ["A", "C"])
-        let readings = ["Замеры", "18 с", "21 с"]
-        XCTAssertEqual(SummaryQueue.highlights(readings, selection: "3"), ["18 с", "21 с"])
+    func testScanTextKeepsSourceAndPageNumbers() {
+        let lines = ["Сумма ряда конечна.", "Частичные суммы ограничены.", "Ряд сходится."]
+        XCTAssertEqual(ScanText.select(lines, matching: "Частичные суммы растут."), [lines[1]])
+        XCTAssertEqual(ScanText.select(lines, matching: ""), Set(lines))
+        XCTAssertEqual(ScanText.lines("Для сходимости достаточно,\nчтобы суммы были ограничены."), ["Для сходимости достаточно, чтобы суммы были ограничены."])
+        XCTAssertEqual(ScanText.kind("§ 2. Ряды"), .heading)
+        XCTAssertEqual(ScanText.kind("Замер занял 21 секунду."), .fact)
+        XCTAssertEqual(ScanText.formulas(in: ["", "Ряды\na = b"]).first?.page, 2)
         let source = String(repeating: "абвгд еёжз ", count: 1000)
         let sections = SummaryQueue.sections(source)
         XCTAssertEqual(sections.joined(), source)
@@ -360,7 +364,7 @@ private final class FakeModelRuntime: LocalModelRuntime {
             onChunk("Частичные суммы")
             throw LocalModelError.incomplete
         }
-        if summary { onChunk("1, 2, 3"); return }
+        if summary { onChunk("Вторая лекция"); return }
         onChunk("Ответ")
         await Task.yield()
         onChunk(" готов")

@@ -22,7 +22,7 @@ struct NoteDetailView: View {
             PagePhotoViewer(image: photo.image, page: photo.page)
         }
         .onAppear {
-            if let note = repository.note(id: noteID), !note.needsSummary, note.summary.isEmpty, !note.originals.isEmpty {
+            if let note = repository.note(id: noteID), !note.needsSummary, note.summary.isEmpty, note.formulas.isEmpty, !note.originals.isEmpty {
                 viewModel.section = .text
             }
             #if DEBUG && targetEnvironment(simulator)
@@ -49,7 +49,7 @@ struct NoteDetailView: View {
                 VStack(alignment: .leading, spacing: 5) {
                     Text("\(note.subject) · \(note.pageCount) стр. · \(note.updatedLabel)")
                         .font(.system(size: 13, weight: .bold)).foregroundStyle(AppStyle.blue)
-                    Text(note.title).font(AppStyle.heading(34)).foregroundStyle(AppStyle.ink)
+                    Text(note.title).font(AppStyle.heading(34)).minimumScaleFactor(0.78).foregroundStyle(AppStyle.ink)
                 }
                 Picker("Раздел конспекта", selection: $viewModel.section) {
                     ForEach(note.originals.isEmpty ? NoteDetailViewModel.Section.allCases : [.structure, .text, .original], id: \.self) {
@@ -59,7 +59,7 @@ struct NoteDetailView: View {
 
                 if note.needsSummary {
                     summaryStatus(for: note)
-                } else if !note.summary.isEmpty, viewModel.section != .structure {
+                } else if (!note.summary.isEmpty || !note.formulas.isEmpty), viewModel.section != .structure {
                     Button { viewModel.section = .structure } label: {
                         Label("Показать главное", systemImage: "text.alignleft")
                     }
@@ -139,18 +139,24 @@ struct NoteDetailView: View {
 
     private func structure(_ note: Note) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            if !note.summary.isEmpty {
-                Text("Ключевые строки").font(AppStyle.heading(22))
+            let points = note.summary.first == note.title && note.summary.count > 1 ? Array(note.summary.dropFirst()) : note.summary
+            let check = !note.originals.isEmpty && ScanText.fragmented(note.rawText)
+            if check {
+                Label("Много коротких строк. Сверьте текст с оригиналом.", systemImage: "exclamationmark.triangle")
+                    .font(.subheadline).foregroundStyle(AppStyle.secondary)
+            }
+            if !points.isEmpty {
+                Text(check ? "Черновик" : "Кратко").font(AppStyle.heading(22))
                 VStack(alignment: .leading, spacing: 13) {
-                    ForEach(Array(note.summary.enumerated()), id: \.offset) { _, item in
+                    ForEach(Array(points.enumerated()), id: \.offset) { _, item in
                         HStack(alignment: .top, spacing: 10) {
-                            if note.summary.count > 1 { Text("•").foregroundStyle(AppStyle.blue).fontWeight(.bold) }
-                            Text(verbatim: item).font(.system(size: 15)).foregroundStyle(AppStyle.ink)
+                            if points.count > 1 && ScanText.kind(item) != .heading { Text("•").foregroundStyle(AppStyle.blue).fontWeight(.bold) }
+                            Text(verbatim: item).font(ScanText.kind(item) == .heading ? .headline : .system(size: 15)).foregroundStyle(AppStyle.ink)
                                 .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                         }
                     }
                 }.padding(18).frame(maxWidth: .infinity, alignment: .leading).surface()
-            } else if !note.needsSummary {
+            } else if !note.needsSummary && note.formulas.isEmpty {
                 Text("Добавьте текст, чтобы составить конспект.").foregroundStyle(AppStyle.secondary)
             }
             if !note.formulas.isEmpty {
@@ -160,12 +166,14 @@ struct NoteDetailView: View {
                         if index > 0 { Divider() }
                         Button { viewModel.showOriginal(page: formula.page) } label: {
                             HStack(alignment: .center, spacing: 8) {
-                                Text(formula.text).font(.system(size: 16, weight: .semibold, design: .serif)).italic().foregroundStyle(AppStyle.ink)
+                                Text(verbatim: formula.text).font(.system(size: 16, weight: .semibold, design: .serif)).italic().foregroundStyle(AppStyle.ink)
                                     .frame(maxWidth: .infinity, alignment: .leading)
-                                Text("стр. \(formula.page)").font(.system(size: 11, weight: .bold)).foregroundStyle(AppStyle.secondary)
+                                if formula.page > 0 {
+                                    Text("стр. \(formula.page)").font(.system(size: 11, weight: .bold)).foregroundStyle(AppStyle.secondary)
                                     .padding(.horizontal, 8).padding(.vertical, 5).background(AppStyle.pale, in: Capsule())
+                                }
                             }.padding(.vertical, 13)
-                        }.buttonStyle(.plain)
+                        }.buttonStyle(.plain).disabled(formula.page == 0)
                     }
                 }.padding(.horizontal, 17).surface()
             }
