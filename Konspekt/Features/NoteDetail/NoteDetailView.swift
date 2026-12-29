@@ -3,6 +3,9 @@ import SwiftUI
 struct NoteDetailView: View {
     let noteID: UUID
     @ObservedObject var repository: NotesRepository
+    @ObservedObject var study: StudyRepository
+    @State private var newDeck: StudyDeckRoute?
+    @State private var deckError = false
     @ObservedObject var model: LocalModelSession
     @ObservedObject var summaryQueue: SummaryQueue
     @Binding var showModels: Bool
@@ -22,11 +25,17 @@ struct NoteDetailView: View {
         }
         .background(AppStyle.background.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
+        .navigationDestination(item: $newDeck) { route in
+            DeckDetailView(deckID: route.deckID, repository: study)
+        }
+        .alert("Не удалось создать карточки", isPresented: $deckError) {
+            Button("Закрыть", role: .cancel) {}
+        }
         .fullScreenCover(item: $openedPhoto) { photo in
             PagePhotoViewer(image: photo.image, page: photo.page)
         }
         .onAppear {
-            if let note = repository.note(id: noteID), !note.needsSummary, note.summary.isEmpty, note.formulas.isEmpty, !note.originals.isEmpty {
+            if let note = repository.note(id: noteID), !note.needsSummary, note.reviewPages.isEmpty, note.summary.isEmpty, note.formulas.isEmpty, !note.originals.isEmpty {
                 viewModel.section = .text
             }
             #if DEBUG
@@ -63,35 +72,51 @@ struct NoteDetailView: View {
         viewModel.showEdit = true
     }
 
+    private enum Anchor { case formulas }
+
     private func content(_ note: Note) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 17) {
+        ScrollViewReader { proxy in
+            VStack(spacing: 0) {
                 HStack {
                     CircleIconButton(symbol: "chevron.left", label: "Назад") { dismiss() }
                     Spacer()
+                    if viewModel.section == .structure && !note.formulas.isEmpty {
+                        Button("Формулы", systemImage: "function") {
+                            withAnimation { proxy.scrollTo(Anchor.formulas, anchor: .top) }
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .frame(minHeight: 44)
+                        .padding(.horizontal, 8)
+                    }
                     CircleIconButton(symbol: "pencil", label: "Изменить конспект") { edit(note) }
                 }
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("\(note.subject) · \(note.pageCount) стр. · \(note.updatedLabel)")
-                        .font(.system(size: 13, weight: .bold)).foregroundStyle(AppStyle.blue)
-                    Text(note.title).font(AppStyle.heading(34)).minimumScaleFactor(0.78).foregroundStyle(AppStyle.ink)
-                }
-                Picker("Раздел конспекта", selection: $viewModel.section) {
-                    ForEach(note.originals.isEmpty ? NoteDetailViewModel.Section.allCases : [.structure, .text, .original], id: \.self) {
-                        section in Text(section.rawValue).tag(section)
-                    }
-                }.pickerStyle(.segmented)
+                .padding(.horizontal, 20).padding(.vertical, 6)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 17) {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("\(note.subject) · \(note.pageCount) стр. · \(note.updatedLabel)")
+                                .font(.system(size: 13, weight: .bold)).foregroundStyle(AppStyle.blue)
+                            Text(note.title).font(AppStyle.heading(34)).minimumScaleFactor(0.78).foregroundStyle(AppStyle.ink)
+                        }
+                        Picker("Раздел конспекта", selection: $viewModel.section) {
+                            ForEach(note.originals.isEmpty ? [.structure, .text] : NoteDetailViewModel.Section.allCases, id: \.self) {
+                                section in Text(section.rawValue).tag(section)
+                            }
+                        }.pickerStyle(.segmented)
 
-                if note.needsSummary {
-                    summaryStatus(for: note)
-                }
+                        if note.needsSummary {
+                            summaryStatus(for: note)
+                        }
 
-                switch viewModel.section {
-                case .structure: structure(note)
-                case .text: textSection(note)
-                case .original: originalSection(note)
+                        switch viewModel.section {
+                        case .structure: structure(note)
+                        case .text: textSection(note)
+                        case .original: originalSection(note)
+                        }
+                    }.padding(.horizontal, 20).padding(.top, 10).padding(.bottom, 26)
                 }
-            }.padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 26)
+                .id(viewModel.section)
+            }
         }
         .sheet(isPresented: $viewModel.showEdit) {
             NavigationStack {
@@ -181,6 +206,36 @@ struct NoteDetailView: View {
 
     private func structure(_ note: Note) -> some View {
         VStack(alignment: .leading, spacing: 14) {
+            if note.sourceChanged {
+                Label("Текст изменён. Здесь показана предыдущая версия.", systemImage: "clock")
+                    .font(.subheadline).foregroundStyle(AppStyle.secondary)
+            }
+            if !note.reviewPages.isEmpty {
+                Text("Без тезисов").font(.headline)
+                ForEach(note.reviewPages, id: \.self) { page in
+                    Button("Проверить страницу \(page)", systemImage: "doc.viewfinder") {
+                        viewModel.showOriginal(page: page)
+                    }
+                }
+            }
+            if let deck = study.decks.first(where: { $0.noteID == note.id }) {
+                NavigationLink(value: StudyDeckRoute(deckID: deck.id)) {
+                    HStack {
+                        Label("Карточки", systemImage: "rectangle.stack")
+                        Spacer()
+                        Text("\(deck.cards.count)").monospacedDigit()
+                        Image(systemName: "chevron.right").font(.caption.bold())
+                    }
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(AppStyle.blue)
+                    .padding(.horizontal, 16).frame(minHeight: 48)
+                    .background(AppStyle.paleBlue, in: RoundedRectangle(cornerRadius: 16))
+                }
+            } else if !note.sourceChanged && !note.needsSummary && !StudyRepository.cards(for: note).isEmpty {
+                Button("Создать карточки", systemImage: "rectangle.stack.badge.plus") {
+                    do { newDeck = StudyDeckRoute(deckID: try study.createDeck(for: note).id) }
+                    catch { deckError = true }
+                }
+            }
             let points = note.summary.first == note.title && note.summary.count > 1 ? Array(note.summary.dropFirst()) : note.summary
             let check = !note.originals.isEmpty && ScanText.fragmented(note.rawText)
             if check {
@@ -191,31 +246,42 @@ struct NoteDetailView: View {
                 Text(check ? "Черновик" : "Кратко").font(AppStyle.heading(22))
                 VStack(alignment: .leading, spacing: 13) {
                     ForEach(Array(points.enumerated()), id: \.offset) { _, item in
-                        HStack(alignment: .top, spacing: 10) {
+                        HStack(alignment: .firstTextBaseline, spacing: 10) {
                             if points.count > 1 && ScanText.kind(item) != .heading { Text("•").foregroundStyle(AppStyle.blue).fontWeight(.bold) }
-                            Text(verbatim: item).font(ScanText.kind(item) == .heading ? .headline : .system(size: 15)).foregroundStyle(AppStyle.ink)
+                            MathText(source: item, size: 16).font(ScanText.kind(item) == .heading ? .headline : .system(size: 15)).foregroundStyle(AppStyle.ink)
                                 .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                         }
                     }
                 }.padding(18).frame(maxWidth: .infinity, alignment: .leading).surface()
-            } else if !note.needsSummary && note.formulas.isEmpty {
+            } else if !note.needsSummary && note.formulas.isEmpty && note.reviewPages.isEmpty {
                 Text("Добавьте текст, чтобы составить конспект.").foregroundStyle(AppStyle.secondary)
             }
             if !note.formulas.isEmpty {
-                Text("Формулы").font(AppStyle.heading(22)).padding(.top, 3)
+                Text("Формулы").font(AppStyle.heading(22)).padding(.top, 8).id(Anchor.formulas)
                 VStack(spacing: 0) {
                     ForEach(Array(note.formulas.enumerated()), id: \.element.id) { index, formula in
                         if index > 0 { Divider() }
-                        Button { viewModel.showOriginal(page: formula.page) } label: {
+                        Button {
+                            viewModel.selectedPage = formula.page
+                            openPhoto(note)
+                        } label: {
                             HStack(alignment: .center, spacing: 8) {
-                                Text(verbatim: formula.text).font(.system(size: 16, weight: .semibold, design: .serif)).italic().foregroundStyle(AppStyle.ink)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                VStack(alignment: .leading, spacing: 6) {
+                                    MathText(source: formula.text, size: 18, display: true)
+                                        .font(.system(size: 15)).foregroundStyle(AppStyle.ink)
+                                    if SeriesCheck.mismatchedIndex(formula.text) {
+                                        Label("Проверьте границы суммы. Справа остался индекс суммирования.",
+                                              systemImage: "exclamationmark.triangle")
+                                            .font(.caption).foregroundStyle(AppStyle.secondary)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                }.frame(maxWidth: .infinity, alignment: .leading)
                                 if formula.page > 0 {
                                     Text("стр. \(formula.page)").font(.system(size: 11, weight: .bold)).foregroundStyle(AppStyle.secondary)
                                     .padding(.horizontal, 8).padding(.vertical, 5).background(AppStyle.pale, in: Capsule())
                                 }
                             }.padding(.vertical, 13)
-                        }.buttonStyle(.plain).disabled(formula.page == 0)
+                        }.buttonStyle(.plain).disabled(formula.page == 0 || note.originals.isEmpty)
                     }
                 }.padding(.horizontal, 17).surface()
             }
@@ -273,15 +339,8 @@ struct NoteDetailView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Открыть фото страницы \(viewModel.selectedPage)")
-            } else if !note.originals.isEmpty {
-                ContentUnavailableView("Фото недоступно", systemImage: "photo")
             } else {
-                VStack(spacing: 20) {
-                    NoteThumbnail().frame(height: 160).padding(.horizontal, 20)
-                    Text("Пример оригинала").font(.headline)
-                    Text("Здесь будет снимок страницы").font(.subheadline)
-                        .foregroundStyle(AppStyle.secondary).multilineTextAlignment(.center)
-                }.frame(maxWidth: .infinity).padding(.vertical, 28).padding(.horizontal, 15).surface()
+                ContentUnavailableView("Фото недоступно", systemImage: "photo")
             }
         }
     }

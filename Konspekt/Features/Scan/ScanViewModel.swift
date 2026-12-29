@@ -1,11 +1,52 @@
 import Foundation
 import ImageIO
+import UIKit
+
+private final class ImportedPhoto {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    init(_ data: Data) throws {
+        try data.write(to: url, options: [.atomic, .completeFileProtection])
+    }
+    deinit { try? FileManager.default.removeItem(at: url) }
+}
+
+enum PhotoPreview {
+    static func thumbnail(_ source: CGImageSource?) -> UIImage? {
+        guard let source, let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 400,
+            kCGImageSourceShouldCacheImmediately: true
+        ] as CFDictionary) else { return nil }
+        return UIImage(cgImage: image)
+    }
+}
 
 struct ScannedPage: Identifiable {
-    let id = UUID()
+    private(set) var id = UUID()
+    private var file: ImportedPhoto?
+    private var restoredURL: URL?
     let image: Data
+    var fileBacked: Bool { file != nil || restoredURL != nil }
+
+    static func imported(_ bytes: Data) async throws -> ScannedPage {
+        try await Task.detached(priority: .userInitiated) {
+            guard let source = CGImageSourceCreateWithData(bytes as CFData, nil),
+                  CGImageSourceGetCount(source) > 0 else { throw CocoaError(.fileReadCorruptFile) }
+            let file = try ImportedPhoto(bytes)
+            var page = ScannedPage(photo: try Data(contentsOf: file.url, options: .alwaysMapped))
+            page.file = file
+            return page
+        }.value
+    }
+
+    func storeOriginal(at url: URL) throws {
+        if let original = file?.url ?? restoredURL, (try? FileManager.default.linkItem(at: original, to: url)) != nil { return }
+        try image.write(to: url, options: [.atomic, .completeFileProtection])
+    }
     var blocks: [ScanBlock]
     var needsOCR = false
+    var cloud: CloudPage?
 
     static func suggestedTitle(for pages: [ScannedPage]) -> String {
         guard let text = pages.lazy.map(\.text).first(where: { !$0.isEmpty }) else { return "Новый конспект" }
@@ -20,8 +61,14 @@ struct ScannedPage: Identifiable {
         return "Новый конспект"
     }
 
-    init(photo: Data) {
+    init(restoring url: URL, id: UUID) throws {
+        self.init(photo: try Data(contentsOf: url, options: .alwaysMapped), id: id)
+        restoredURL = url
+    }
+
+    init(photo: Data, id: UUID = UUID()) {
         self.init(image: photo, text: "")
+        self.id = id
         needsOCR = true
     }
     var text: String {
@@ -51,6 +98,73 @@ final class ScanViewModel: ObservableObject {
     @Published var title = ""
     @Published var error: String?
 
+    private struct Draft: Codable {
+        let ids: [UUID]
+        let completed: [UUID: CloudPage]
+        let title: String
+    }
+
+    private var draftFolder: URL?
+    private var manifest: URL? { draftFolder?.appendingPathComponent("draft.json") }
+    private var savedIDs = Set<UUID>()
+    private var didOpenDraft = false
+    @Published private(set) var draftUnavailable = false
+
+    func openDraft(in folder: URL) {
+        guard !didOpenDraft, pages.isEmpty else { return }
+        didOpenDraft = true
+        draftFolder = folder
+        guard let manifest, FileManager.default.fileExists(atPath: manifest.path) else { return }
+        do {
+            let draft = try JSONDecoder().decode(Draft.self, from: Data(contentsOf: manifest))
+            let ids = Set(draft.ids)
+            guard !ids.isEmpty, ids.count == draft.ids.count, ids.isSuperset(of: draft.completed.keys) else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            pages = try draft.ids.map { id in
+                let url = folder.appendingPathComponent(id.uuidString)
+                return try ScannedPage(restoring: url, id: id)
+            }
+            savedIDs = ids
+            completed = draft.completed
+            title = draft.title
+        } catch {
+            draftUnavailable = true
+            self.error = "Не удалось открыть черновик."
+        }
+    }
+
+    func saveDraft() throws {
+        guard let folder = draftFolder, let manifest, !draftUnavailable else { return }
+        guard !pages.isEmpty else { try clearDraft(); return }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let ids = pages.map(\.id)
+        for page in pages where !savedIDs.contains(page.id) {
+            try page.storeOriginal(at: folder.appendingPathComponent(page.id.uuidString))
+        }
+        let draft = Draft(ids: ids, completed: completed, title: title)
+        try JSONEncoder().encode(draft).write(to: manifest, options: [.atomic, .completeFileProtection])
+        for removed in savedIDs.subtracting(ids) {
+            try? FileManager.default.removeItem(at: folder.appendingPathComponent(removed.uuidString))
+        }
+        savedIDs = Set(ids)
+    }
+
+    func clearDraft() throws {
+        if let folder = draftFolder, FileManager.default.fileExists(atPath: folder.path) {
+            try FileManager.default.removeItem(at: folder)
+        }
+        savedIDs = []
+        draftUnavailable = false
+        error = nil
+    }
+
+    private func checkpoint() {
+        guard !savedIDs.isEmpty else { return }
+        do { try saveDraft() }
+        catch { self.error = "Не удалось обновить черновик. Проверьте свободное место." }
+    }
+
     var needsReview: Bool {
         pages.contains { !$0.needsOCR && ($0.text.isEmpty || ScanText.fragmented($0.text)) }
     }
@@ -71,11 +185,10 @@ final class ScanViewModel: ObservableObject {
             progress = (index + 1, count)
             do {
                 let image = try await loadImage(index)
-                guard CGImageSourceCreateWithData(image as CFData, nil) != nil else {
-                    throw CocoaError(.fileReadCorruptFile)
-                }
+                let page = try await ScannedPage.imported(image)
                 try Task.checkCancellation()
-                pages.append(ScannedPage(photo: image))
+                pages.append(page)
+                checkpoint()
             } catch is CancellationError {
                 return
             } catch {
@@ -85,6 +198,40 @@ final class ScanViewModel: ObservableObject {
         if failures > 0 {
             error = "Не удалось загрузить фото: \(failures). Выберите их ещё раз."
         }
+    }
+
+    @Published private var completed: [UUID: CloudPage] = [:]
+    var completedCount: Int { completed.count }
+    func isComplete(_ page: ScannedPage) -> Bool { completed[page.id] != nil }
+
+    func cloudPages(read: (Data) async throws -> CloudPage) async throws -> [ScannedPage] {
+        try await cloudPages(readWithContext: { image, _ in try await read(image) })
+    }
+
+    func cloudPages(readWithContext: (Data, CloudPage?) async throws -> CloudPage = OpenRouter.read) async throws -> [ScannedPage] {
+        guard !isImporting, !pages.isEmpty else { throw RouterError.photo }
+        error = nil
+        recognizing = true
+        defer { recognizing = false; progress = nil }
+        try Task.checkCancellation()
+        try saveDraft()
+        var result = pages
+        for i in result.indices {
+            try Task.checkCancellation()
+            progress = (i + 1, result.count)
+            let id = result[i].id
+            if completed[id] == nil {
+                let answer = try await readWithContext(result[i].image, i > 0 ? result[i - 1].cloud : nil)
+                completed[id] = answer
+                try saveDraft()
+            }
+            try Task.checkCancellation()
+            guard let page = completed[id] else { throw RouterError.incomplete }
+            result[i].text = page.text
+            result[i].cloud = page
+            result[i].needsOCR = false
+        }
+        return result
     }
 
     func recognizePages() async {
@@ -122,11 +269,15 @@ final class ScanViewModel: ObservableObject {
     func move(_ index: Int, by offset: Int) {
         guard pages.indices.contains(index), pages.indices.contains(index + offset) else { return }
         pages.swapAt(index, index + offset)
+        checkpoint()
     }
 
     func remove(_ page: ScannedPage) {
+        completed[page.id] = nil
+        error = nil
         pages.removeAll { $0.id == page.id }
-        if pages.isEmpty { title = ""; error = nil }
+        if pages.isEmpty { title = "" }
+        checkpoint()
     }
 }
 

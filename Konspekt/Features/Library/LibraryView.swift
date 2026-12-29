@@ -16,22 +16,33 @@ struct LibraryView: View {
                 header
                 search
                 subjects
+                let notes = viewModel.filteredNotes(repository.notes)
                 HStack(alignment: .firstTextBaseline) {
-                    Text("Недавние").font(AppStyle.heading(23)).foregroundStyle(AppStyle.ink)
+                    Text(viewModel.query.isEmpty ? (viewModel.newestFirst ? "Недавние" : "Сначала старые") : "Результаты").font(AppStyle.heading(23)).foregroundStyle(AppStyle.ink)
                     Spacer()
-                    Text(noteCountLabel(viewModel.filteredNotes(repository.notes).count))
+                    Text(noteCountLabel(notes.count))
                         .font(.subheadline).foregroundStyle(AppStyle.secondary)
                 }
-                let notes = viewModel.filteredNotes(repository.notes)
                 if notes.isEmpty {
-                    ContentUnavailableView.search(text: viewModel.query)
-                        .padding(.vertical, 25)
+                    if repository.notes.isEmpty {
+                        ContentUnavailableView("Пока нет конспектов", systemImage: "books.vertical",
+                                               description: Text("Добавьте фото страниц кнопкой сканирования."))
+                    } else {
+                        ContentUnavailableView("Ничего не найдено", systemImage: "magnifyingglass")
+                    }
                 } else {
                     LazyVGrid(columns: columns, spacing: 20) {
                         ForEach(notes) { note in
                             #if DEBUG
                             if DebugOCR.DemoPhoto.allCases.contains(where: { $0.id == note.id }) {
-                                Button { demoPhoto = note } label: { NoteCard(note: note) }.buttonStyle(.plain)
+                                Button { demoPhoto = note } label: {
+                                    NoteCard(note: note)
+                                        .overlay(alignment: .topLeading) {
+                                            Text("Создать").font(.caption.bold()).foregroundStyle(.white)
+                                                .padding(.horizontal, 10).padding(.vertical, 5)
+                                                .background(AppStyle.solidBlue, in: Capsule()).padding(8)
+                                        }
+                                }.buttonStyle(.plain)
                             } else {
                                 noteLink(note)
                             }
@@ -94,7 +105,7 @@ struct LibraryView: View {
     private var search: some View {
         HStack(spacing: 10) {
             Image(systemName: "magnifyingglass").foregroundStyle(AppStyle.secondary)
-            TextField("Поиск по тексту конспектов", text: $viewModel.query)
+            TextField("Поиск по тексту и формулам", text: $viewModel.query)
                 .font(.system(size: 16)).submitLabel(.search).accessibilityLabel("Поиск по конспектам")
             if !viewModel.query.isEmpty {
                 Button { viewModel.query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(AppStyle.secondary) }
@@ -129,13 +140,10 @@ private struct NoteCard: View {
     let note: Note
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let url = note.originals.first, let image = UIImage(contentsOfFile: url.path) {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFit()
-                    .padding(8)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 108)
+            if let url = note.originals.first {
+                Color.clear.frame(height: 108)
+                    .overlay { PageThumbnail(id: note.id, url: url, fill: true) }
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                     .surface(16)
                     .accessibilityHidden(true)
             } else {

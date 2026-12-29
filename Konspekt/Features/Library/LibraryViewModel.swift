@@ -15,11 +15,12 @@ final class LibraryViewModel: ObservableObject {
 
     func filteredNotes(_ notes: [Note]) -> [Note] {
         let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let compact = search.filter { !$0.isWhitespace }
         let result = notes.filter { note in
-            let subjectMatches = selectedSubject == nil || note.subject == selectedSubject
-            let searchMatches = search.isEmpty || [note.title, note.subject, note.rawText]
-                .contains { $0.localizedCaseInsensitiveContains(search) }
-            return subjectMatches && searchMatches
+            guard selectedSubject == nil || note.subject == selectedSubject else { return false }
+            return search.isEmpty || [note.title, note.subject, note.rawText].contains { $0.localizedCaseInsensitiveContains(search) }
+                || note.summary.contains { $0.localizedCaseInsensitiveContains(search) }
+                || note.formulas.contains { $0.text.filter { !$0.isWhitespace }.localizedCaseInsensitiveContains(compact) }
         }
         return newestFirst ? result : result.reversed()
     }

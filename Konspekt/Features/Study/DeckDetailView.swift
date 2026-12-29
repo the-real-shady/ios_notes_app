@@ -26,6 +26,9 @@ struct DeckDetailView: View {
         }
         .background(AppStyle.background.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            topBar.padding(.horizontal, 20).padding(.vertical, 6).background(AppStyle.background)
+        }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if let deck = repository.deck(id: deckID) {
                 footer(deck)
@@ -38,7 +41,6 @@ struct DeckDetailView: View {
         let cards = filteredCards(deck)
         return ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                topBar
                 heading(deck, stats: stats)
                 statsCard(stats)
                 filters(deck)
@@ -83,13 +85,10 @@ struct DeckDetailView: View {
                         .font(.system(size: 11, weight: .bold))
                         .tracking(0.6)
                         .foregroundStyle(AppStyle.secondary)
-                    Text(StudyFormat.percent(stats.learnedFraction))
+                    Text("\(stats.learnedCount) из \(stats.total)")
                         .font(AppStyle.heading(36))
                         .foregroundStyle(AppStyle.ink)
                         .monospacedDigit()
-                    Text("\(stats.learnedCount) из \(stats.total) карточек")
-                        .font(.system(size: 12))
-                        .foregroundStyle(AppStyle.secondary)
                 }
                 Spacer()
                 ProgressRing(progress: stats.learnedFraction,
@@ -192,7 +191,7 @@ struct DeckDetailView: View {
                         .foregroundStyle(dueColor(card))
                         .monospacedDigit()
                 }
-                Text(card.question)
+                MathText(source: card.question, size: 16)
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(AppStyle.ink)
                     .multilineTextAlignment(.leading)
@@ -200,7 +199,7 @@ struct DeckDetailView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if expanded {
                     Divider().padding(.vertical, 1)
-                    Text(card.answer)
+                    MathText(source: card.answer, size: 15)
                         .font(.system(size: 14))
                         .foregroundStyle(AppStyle.ink.opacity(0.82))
                         .fixedSize(horizontal: false, vertical: true)

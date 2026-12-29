@@ -112,14 +112,85 @@ final class StudyRepository: ObservableObject {
             let context = ModelContext(container)
             context.autosaveEnabled = false
             self.context = context
+            #if DEBUG
             if includeExamples, try context.fetchCount(FetchDescriptor<StoredStudyDeck>()) == 0 {
                 try Self.seed(into: context, now: now)
             }
+            #endif
             decks = try Self.loadDecks(from: context)
+            #if !DEBUG
+            decks.removeAll { $0.noteID?.isSampleNote == true }
+            #endif
         } catch {
             context = nil
             openError = "Не удалось открыть хранилище карточек."
+            #if DEBUG
             decks = includeExamples ? Self.examples(at: now) : []
+            #endif
+        }
+    }
+
+    static func cards(for note: Note) -> [StudyCard] {
+        if let questions = note.questions {
+            return questions.map { StudyCard(question: $0.question, answer: $0.answer) }
+        }
+        // Local scans and notes saved before cloud questions were introduced.
+        var seen = Set<String>()
+        var cards: [StudyCard] = []
+        let entries = note.summary.map { ($0, false) } + note.formulas.map { ($0.text, true) }
+        for (entry, formula) in entries {
+            let text = entry.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty, text != note.title, !text.contains("[?]"),
+                  seen.insert(text).inserted else { continue }
+            let question: String
+            if !formula, let split = text.range(of: ", то ", options: .caseInsensitive) {
+                question = String(text[..<split.lowerBound]) + ", то …"
+            } else if !formula, let split = text.range(of: ", если ", options: .caseInsensitive) {
+                question = String(text[..<split.lowerBound]) + ", если …"
+            } else if !formula, let split = text.range(of: " при "), split.lowerBound != text.startIndex {
+                question = String(text[..<split.lowerBound]) + " при …"
+            } else if let sign = relation(in: text), sign != text.startIndex, text.index(after: sign) < text.endIndex {
+                question = String(text[...sign]) + " …"
+            } else {
+                let words = text.split(whereSeparator: \.isWhitespace)
+                guard words.count >= 3 else { continue }
+                let end = words[min(7, words.count / 2) - 1].endIndex
+                question = String(text[..<end]) + " …"
+            }
+            cards.append(StudyCard(question: question, answer: text))
+        }
+        return cards
+    }
+
+    // Skip bounds inside sums and limits, e.g. ∑_{n=1} or lim_{x→0}.
+    private static func relation(in text: String) -> String.Index? {
+        var depth = 0
+        for index in text.indices {
+            let character = text[index]
+            if "({[".contains(character) { depth += 1 }
+            else if ")}]".contains(character) { depth = max(0, depth - 1) }
+            else if depth == 0 && "=⇒⇔→≤≥".contains(character) { return index }
+        }
+        return nil
+    }
+
+    func createDeck(for note: Note) throws -> CardDeck {
+        if let existing = decks.first(where: { $0.noteID == note.id }) { return existing }
+        guard let context else { throw CocoaError(.fileWriteUnknown) }
+        let cards = Self.cards(for: note)
+        guard !cards.isEmpty, !note.sourceChanged, !note.needsSummary else { throw CocoaError(.validationMissingMandatoryProperty) }
+        let deck = CardDeck(title: note.title, topic: note.subject, noteID: note.id, cards: cards)
+        do {
+            context.insert(StoredStudyDeck(deck: deck, position: try context.fetchCount(FetchDescriptor<StoredStudyDeck>())))
+            for (index, card) in cards.enumerated() {
+                context.insert(StoredStudyCard(card: card, deckID: deck.id, position: index))
+            }
+            try context.save()
+            decks.append(deck)
+            return deck
+        } catch {
+            context.rollback()
+            throw error
         }
     }
 
@@ -162,6 +233,7 @@ final class StudyRepository: ObservableObject {
         }
     }
 
+    #if DEBUG
     private static func seed(into context: ModelContext, now: Date) throws {
         for (index, deck) in examples(at: now).enumerated() {
             context.insert(StoredStudyDeck(deck: deck, position: index))
@@ -297,4 +369,5 @@ final class StudyRepository: ObservableObject {
                      lapses: 0, step: step, due: due, lastReviewed: reviews.max(), answerCount: reviews.count,
                      reviews: reviews)
     }
+    #endif
 }

@@ -18,8 +18,17 @@ struct ScanView: View {
     @State private var importTask: Task<Void, Never>?
     @State private var showPicker = false
     @State private var showCamera = false
+    @AppStorage("cloudScan") private var cloudScan = false
     @State private var confirmClose = false
     @Environment(\.dismiss) private var dismiss
+
+    private var draftFolder: URL {
+        let root = URL.applicationSupportDirectory.appendingPathComponent("ScanDrafts", isDirectory: true)
+        #if DEBUG
+        if let source { return root.appendingPathComponent(source.id.uuidString) }
+        #endif
+        return root.appendingPathComponent("new")
+    }
 
     private var scanTitle: String {
         #if DEBUG
@@ -32,13 +41,15 @@ struct ScanView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    Text(scanTitle).font(AppStyle.heading(34)).accessibilityAddTraits(.isHeader)
-                    if viewModel.pages.isEmpty {
+                    Text(scanTitle).font(AppStyle.heading(28)).accessibilityAddTraits(.isHeader)
+                    if viewModel.draftUnavailable {
+                        Button("Удалить повреждённый черновик", role: .destructive) { confirmClose = true }
+                    } else if viewModel.pages.isEmpty {
                         VStack(spacing: 12) {
                             Image(systemName: "doc.viewfinder")
                                 .font(.system(size: 36)).foregroundStyle(AppStyle.blue)
                             Text("Добавьте страницы").font(.headline)
-                            Text("Распознаём текст с фотографий прямо на устройстве.")
+                            Text("Выбирайте фото в порядке страниц.")
                                 .font(.subheadline).foregroundStyle(AppStyle.secondary)
                                 .multilineTextAlignment(.center)
                         }
@@ -47,29 +58,20 @@ struct ScanView: View {
                         #if DEBUG
                         examples
                         #endif
+                    } else if viewModel.pendingCount == viewModel.pages.count {
+                        pageGrid
                     } else {
                         if viewModel.pendingCount == 0 {
                             titleField
+                            if viewModel.needsReview {
+                                Label("Сверьте текст и формулы с фото", systemImage: "exclamationmark.triangle")
+                                    .font(.subheadline).foregroundStyle(AppStyle.secondary)
+                            }
                         }
-                        if viewModel.pendingCount == 0 && viewModel.needsReview {
-                            Label("Часть текста могла потеряться. Откройте страницу и сверьте формулы с фото.",
-                                  systemImage: "exclamationmark.triangle")
-                                .font(.subheadline).foregroundStyle(AppStyle.secondary)
-                        } else {
-                            Text(viewModel.pendingCount > 0
-                                 ? "Нажмите на фото, чтобы увеличить. Порядок страниц можно изменить в меню."
-                                 : "Откройте страницу, чтобы проверить текст и формулы.")
-                                .font(.footnote).foregroundStyle(AppStyle.secondary)
+                        ForEach(Array(viewModel.pages.enumerated()), id: \.element.id) { index, page in
+                            pageRow(page, number: index + 1)
                         }
                     }
-                    ForEach(Array(viewModel.pages.enumerated()), id: \.element.id) { index, page in
-                        pageRow(page, number: index + 1)
-                    }
-
-                    if let error = viewModel.error {
-                        Text(error).font(.footnote).foregroundStyle(.red)
-                    }
-
                 }
                 .foregroundStyle(AppStyle.ink)
                 .padding(20)
@@ -100,32 +102,45 @@ struct ScanView: View {
                 }
             }
             .safeAreaInset(edge: .bottom) {
-                if let progress = viewModel.progress {
-                    HStack {
-                        ProgressView()
-                        Text("\(viewModel.recognizing ? "Распознаём" : "Загружаем") страницу \(progress.current) из \(progress.total)")
-                            .font(.subheadline)
-                        Spacer()
-                        Button("Стоп") { importTask?.cancel() }
+                VStack(spacing: 10) {
+                    if let progress = viewModel.progress {
+                        HStack {
+                            ProgressView().controlSize(.small)
+                            Text(viewModel.recognizing ? (cloudScan ? "Создаём конспект" : "Распознаём текст") : "Добавляем фото")
+                                .font(.subheadline.weight(.semibold))
+                            Spacer()
+                            Button("Остановить") { importTask?.cancel() }.font(.subheadline)
+                                .frame(minHeight: 44)
+                        }
+                        ProgressView(value: Double(cloudScan && viewModel.recognizing ? viewModel.completedCount : progress.current - 1), total: Double(progress.total))
+                            .tint(AppStyle.blue)
+                        Text("Страница \(progress.current) из \(progress.total)")
+                            .monospacedDigit().frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        if let error = viewModel.error {
+                            Text(error).foregroundStyle(AppStyle.solidCoral)
+                        }
+                        if !viewModel.pages.isEmpty {
+                            Button { primaryAction() } label: {
+                                Text(actionTitle).font(.headline)
+                                    .frame(maxWidth: .infinity, minHeight: 36)
+                            }
+                            .buttonStyle(.borderedProminent).tint(AppStyle.solidBlue)
+                        }
                     }
-                    .padding(20).background(AppStyle.background)
-                } else if !viewModel.pages.isEmpty {
-                    Button { primaryAction() } label: {
-                        Text(actionTitle).fontWeight(.semibold)
-                            .frame(maxWidth: .infinity, minHeight: 34)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(AppStyle.solidBlue)
-                    .disabled(viewModel.isImporting)
-                    .padding(.horizontal, 20).padding(.vertical, 10)
-                    .background(AppStyle.background)
                 }
+                .font(.footnote)
+                .padding(.horizontal, 20).padding(.vertical, 10)
+                .background(.regularMaterial)
             }
         }
         .interactiveDismissDisabled(!viewModel.pages.isEmpty)
-        .confirmationDialog("Закрыть без сохранения?", isPresented: $confirmClose, titleVisibility: .visible) {
-            Button("Закрыть без сохранения", role: .destructive) { dismiss() }
-            Button("Продолжить", role: .cancel) {}
+        .confirmationDialog(viewModel.draftUnavailable ? "Удалить черновик?" : "Закрыть конспект?", isPresented: $confirmClose, titleVisibility: .visible) {
+            if !viewModel.draftUnavailable && cloudScan && viewModel.pendingCount > 0 {
+                Button("Сохранить черновик") { closeScan(keep: true) }
+            }
+            Button("Удалить черновик", role: .destructive) { closeScan(keep: false) }
+            Button("Отмена", role: .cancel) {}
         }
         .onDisappear {
             importTask?.cancel()
@@ -174,8 +189,10 @@ struct ScanView: View {
             }
             .ignoresSafeArea()
         }
-        #if DEBUG
         .task {
+            viewModel.openDraft(in: draftFolder)
+            guard !viewModel.draftUnavailable else { return }
+            #if DEBUG
             let args = ProcessInfo.processInfo.arguments
             if args.contains("controls") || args.contains("--preview-only") {
                 clicks = CLIClickObserver(controls: ["scan.example", "scan.recognize", "scan.save", "scan.review", "scan.photo"]) { control in
@@ -198,8 +215,69 @@ struct ScanView: View {
             }
             await DebugOCR.runSample(into: viewModel, save: save)
             if ProcessInfo.processInfo.arguments.contains("--review-block") { editing = viewModel.pages.first }
+            #endif
         }
-        #endif
+    }
+
+    private func closeScan(keep: Bool) {
+        let running = importTask
+        running?.cancel()
+        Task {
+            await running?.value
+            do {
+                if keep { try viewModel.saveDraft() }
+                else { try viewModel.clearDraft() }
+                dismiss()
+            } catch {
+                viewModel.error = "Не удалось изменить черновик. Проверьте свободное место."
+            }
+        }
+    }
+
+    private var pageGrid: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Страницы").font(.headline)
+                Text("\(viewModel.pages.count)").foregroundStyle(AppStyle.secondary)
+                Spacer()
+                if viewModel.completedCount > 0 {
+                    Text("Готово \(viewModel.completedCount) из \(viewModel.pages.count)")
+                        .font(.subheadline).foregroundStyle(AppStyle.green)
+                }
+            }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 98), spacing: 12)], spacing: 14) {
+                ForEach(Array(viewModel.pages.enumerated()), id: \.element.id) { index, page in
+                    let active = viewModel.recognizing && viewModel.progress?.current == index + 1
+                    VStack(spacing: 0) {
+                        Button { preview = page } label: {
+                            Color.white.aspectRatio(0.75, contentMode: .fit)
+                                .overlay {
+                                    PageThumbnail(id: page.id, data: page.image)
+                                }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Увеличить страницу \(index + 1)")
+                        HStack(spacing: 0) {
+                            Text("\(index + 1)").font(.subheadline.weight(.medium)).padding(.leading, 12)
+                            Spacer(minLength: 0)
+                            if viewModel.isComplete(page) {
+                                Image(systemName: "checkmark.circle.fill").foregroundStyle(AppStyle.green)
+                                    .accessibilityLabel("Готово")
+                            }
+                            if active {
+                                ProgressView().controlSize(.small).frame(width: 44, height: 44)
+                            } else {
+                                pageMenu(page, number: index + 1)
+                            }
+                        }
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .surface(12)
+                    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(AppStyle.blue, lineWidth: active ? 2 : 0))
+                }
+            }
+            .disabled(viewModel.isImporting)
+        }
     }
 
     private var titleField: some View {
@@ -211,13 +289,40 @@ struct ScanView: View {
     }
 
     private var actionTitle: String {
+        if cloudScan && viewModel.pendingCount > 0 {
+            if viewModel.completedCount == viewModel.pages.count { return "Сохранить конспект" }
+            if viewModel.completedCount > 0 { return "Продолжить" }
+            return viewModel.error == nil ? "Создать конспект" : "Повторить"
+        }
         if viewModel.pendingCount > 0 { return "Распознать текст" }
         return viewModel.pages.allSatisfy { $0.text.isEmpty } ? "Сохранить фото" : "Создать конспект"
     }
 
+    private func processCloud() {
+        importTask = Task {
+            do {
+                let pages = try await viewModel.cloudPages()
+                try Task.checkCancellation()
+                try onSave(pages, viewModel.title)
+                try? viewModel.clearDraft()
+            } catch {
+                guard !Task.isCancelled else { return }
+                if error is URLError {
+                    viewModel.error = "Нет связи с сервисом. Проверьте подключение к интернету."
+                } else if let failure = error as? RouterError {
+                    viewModel.error = failure.localizedDescription
+                } else {
+                    viewModel.error = "Не удалось сохранить конспект. Проверьте свободное место."
+                }
+            }
+        }
+    }
+
     private func primaryAction() {
         guard !viewModel.isImporting else { return }
-        if viewModel.pendingCount > 0 {
+        if cloudScan && viewModel.pendingCount > 0 {
+            processCloud()
+        } else if viewModel.pendingCount > 0 {
             importTask = Task {
                 #if DEBUG
                 let start = ProcessInfo.processInfo.systemUptime
@@ -262,6 +367,7 @@ struct ScanView: View {
         guard !viewModel.pages.isEmpty, !viewModel.isImporting, viewModel.pendingCount == 0 else { return }
         do {
             try onSave(viewModel.pages, viewModel.title)
+            try? viewModel.clearDraft()
         } catch {
             viewModel.error = "Не удалось сохранить конспект. Проверьте свободное место и попробуйте ещё раз."
         }
@@ -282,11 +388,28 @@ struct ScanView: View {
             #endif
             Button { showPicker = true } label: {
                 Label("Выбрать фото", systemImage: "photo.on.rectangle")
+                    .foregroundStyle(.white)
                     .frame(maxWidth: .infinity, minHeight: 30)
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(.borderedProminent)
+            .tint(AppStyle.solidBlue)
         }
         .disabled(viewModel.isImporting)
+    }
+
+    private func pageMenu(_ page: ScannedPage, number: Int) -> some View {
+        Menu {
+            if !page.needsOCR {
+                Button("Открыть фото", systemImage: "photo") { preview = page }
+            }
+            Button("Выше", systemImage: "arrow.up") { viewModel.move(number - 1, by: -1) }
+                .disabled(number == 1)
+            Button("Ниже", systemImage: "arrow.down") { viewModel.move(number - 1, by: 1) }
+                .disabled(number == viewModel.pages.count)
+            Button("Убрать", systemImage: "trash", role: .destructive) { viewModel.remove(page) }
+        } label: {
+            Image(systemName: "ellipsis").frame(width: 44, height: 44)
+        }.accessibilityLabel("Действия со страницей \(number)")
     }
 
     private func pageRow(_ page: ScannedPage, number: Int) -> some View {
@@ -296,8 +419,8 @@ struct ScanView: View {
                     if page.needsOCR { preview = page } else { editing = page }
                 } label: {
                     HStack(spacing: 12) {
-                        if !page.needsOCR, let image = UIImage(data: page.image) {
-                            Image(uiImage: image).resizable().scaledToFit()
+                        if !page.needsOCR {
+                            PageThumbnail(id: page.id, data: page.image)
                                 .frame(width: 56, height: 74).accessibilityHidden(true)
                         }
                         VStack(alignment: .leading, spacing: 6) {
@@ -311,22 +434,11 @@ struct ScanView: View {
                         Spacer(minLength: 0)
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain)
-                Menu {
-                    if !page.needsOCR {
-                        Button("Открыть фото", systemImage: "photo") { preview = page }
-                    }
-                    Button("Выше", systemImage: "arrow.up") { viewModel.move(number - 1, by: -1) }
-                        .disabled(number == 1)
-                    Button("Ниже", systemImage: "arrow.down") { viewModel.move(number - 1, by: 1) }
-                        .disabled(number == viewModel.pages.count)
-                    Button("Убрать", systemImage: "trash", role: .destructive) { viewModel.remove(page) }
-                } label: {
-                    Image(systemName: "ellipsis").frame(width: 44, height: 44)
-                }.accessibilityLabel("Действия со страницей \(number)")
+                pageMenu(page, number: number)
             }
-            if page.needsOCR, let image = UIImage(data: page.image) {
+            if page.needsOCR {
                 Button { preview = page } label: {
-                    Image(uiImage: image).resizable().scaledToFit()
+                    PageThumbnail(id: page.id, data: page.image)
                         .frame(maxWidth: .infinity, maxHeight: 155)
                         .clipShape(RoundedRectangle(cornerRadius: 8))
                         .overlay(alignment: .bottomTrailing) {
@@ -339,6 +451,39 @@ struct ScanView: View {
         }
         .disabled(viewModel.isImporting)
         .padding(.horizontal, 14).padding(.bottom, 12).padding(.top, 5).surface()
+    }
+}
+
+struct PageThumbnail: View {
+    let id: UUID
+    var data: Data?
+    var url: URL?
+    var fill = false
+    @State private var thumbnail: UIImage?
+    @State private var failed = false
+
+    var body: some View {
+        Group {
+            if let thumbnail {
+                Image(uiImage: thumbnail).resizable().aspectRatio(contentMode: fill ? .fill : .fit)
+            } else if failed {
+                Image(systemName: "photo.badge.exclamationmark").foregroundStyle(.secondary)
+                    .accessibilityLabel("Не удалось открыть фото")
+            } else {
+                ProgressView().controlSize(.small)
+            }
+        }
+        .task(id: id) {
+            failed = false
+            let image = await Task.detached(priority: .utility) { [data, url] in
+                let source = data.flatMap { CGImageSourceCreateWithData($0 as CFData, nil) }
+                    ?? url.flatMap { CGImageSourceCreateWithURL($0 as CFURL, nil) }
+                return PhotoPreview.thumbnail(source)
+            }.value
+            guard !Task.isCancelled else { return }
+            thumbnail = image
+            failed = image == nil
+        }
     }
 }
 
@@ -562,7 +707,7 @@ private struct PageEditor: View {
             }
         } else if review == nil {
             Button { recognize() } label: {
-                Label(model.isBusy ? "Модель занята" : "Проверить через Qwen", systemImage: "text.viewfinder")
+                Label(model.isBusy ? "Идёт обработка" : "Сверить с фото", systemImage: "text.viewfinder")
                     .frame(maxWidth: .infinity, minHeight: 32)
             }.buttonStyle(.bordered).disabled(model.isBusy || image == nil)
             if let error { Text(error).font(.footnote).foregroundStyle(.red) }
@@ -608,7 +753,7 @@ private struct PageEditor: View {
             }
         }.buttonStyle(.plain).background(AppStyle.surface).clipShape(RoundedRectangle(cornerRadius: 14))
         HStack {
-            Text("Варианты Qwen").font(.subheadline.bold())
+            Text("Варианты замены").font(.subheadline.bold())
             Spacer()
             if let i = selectedLine {
                 Button("Убрать строку") {

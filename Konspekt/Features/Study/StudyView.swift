@@ -20,10 +20,15 @@ struct StudyView: View {
                         .padding(14)
                         .surface(16)
                 }
-                todayCard
-                search
-                topics
-                deckSection
+                if study.decks.isEmpty {
+                    ContentUnavailableView("Пока нет карточек", systemImage: "rectangle.stack",
+                                           description: Text("Откройте «Главное» в конспекте и нажмите «Создать карточки»."))
+                } else {
+                    todayCard
+                    search
+                    topics
+                    deckSection
+                }
             }
             .padding(.horizontal, 20)
             .padding(.top, 16)
@@ -39,9 +44,6 @@ struct StudyView: View {
                     .font(AppStyle.heading(34))
                     .foregroundStyle(AppStyle.ink)
                     .accessibilityAddTraits(.isHeader)
-                Text("Карточки по темам конспектов")
-                    .font(.system(size: 13))
-                    .foregroundStyle(AppStyle.secondary)
             }
             Spacer()
             if overview.streak > 0 {
@@ -83,7 +85,7 @@ struct StudyView: View {
                     .font(.system(size: 52, weight: .bold, design: .serif))
                     .foregroundStyle(.white)
                     .monospacedDigit()
-                Text(today == 1 ? "карточка на сегодня" : "карточек на сегодня")
+                Text("\(StudyFormat.cardsNoun(today)) на сегодня")
                     .font(.system(size: 14))
                     .foregroundStyle(.white.opacity(0.6))
                     .padding(.bottom, 7)

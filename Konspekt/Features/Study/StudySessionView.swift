@@ -74,7 +74,7 @@ struct StudySessionView: View {
                             .frame(maxWidth: .infinity, minHeight: proxy.size.height, alignment: .center)
                         }
                     }
-                    .scrollIndicators(.hidden)
+                    .id(viewModel.current?.id)
                 }
                 actions
             }
@@ -140,7 +140,7 @@ struct StudySessionView: View {
                             .foregroundStyle(AppStyle.secondary)
                     }
                 }
-                Text(card.question)
+                MathText(source: card.question, size: 23)
                     .font(.system(size: 24, weight: .semibold, design: .serif))
                     .foregroundStyle(AppStyle.ink)
                     .multilineTextAlignment(.leading)
@@ -148,7 +148,7 @@ struct StudySessionView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if viewModel.isRevealed {
                     Divider()
-                    Text(card.answer)
+                    MathText(source: card.answer, size: 18)
                         .font(.system(size: 18))
                         .foregroundStyle(AppStyle.ink)
                         .lineSpacing(4)

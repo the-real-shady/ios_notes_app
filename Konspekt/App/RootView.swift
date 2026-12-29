@@ -75,7 +75,7 @@ private struct RootContent: View {
                 }
             }
             .navigationDestination(for: UUID.self) { id in
-                NoteDetailView(noteID: id, repository: repository, model: model,
+                NoteDetailView(noteID: id, repository: repository, study: study, model: model,
                                summaryQueue: summaryQueue, showModels: $showModels)
             }
             .navigationDestination(for: StudyDeckRoute.self) { route in

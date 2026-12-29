@@ -14,6 +14,10 @@ final class StoredNote {
     var formulaData: Data
     var rawText: String
     var originalCount: Int
+    var cloudGenerated: Bool?
+    var sourceChanged: Bool?
+    var questionData: Data?
+    var reviewPages: [Int]?
 
     init(note: Note) throws {
         id = note.id
@@ -26,15 +30,25 @@ final class StoredNote {
         formulaData = try JSONEncoder().encode(note.formulas)
         rawText = note.rawText
         originalCount = note.originals.count
+        cloudGenerated = note.cloudGenerated
+        sourceChanged = note.sourceChanged
+        questionData = try note.questions.map { try JSONEncoder().encode($0) }
+        reviewPages = note.reviewPages
     }
 
     func note(in root: URL) throws -> Note {
         let folder = root.appendingPathComponent(id.uuidString, isDirectory: true)
-        return Note(id: id, title: title, subject: subject, pageCount: pageCount,
+        var note = Note(id: id, title: title, subject: subject, pageCount: pageCount,
                     updatedLabel: updatedAt.formatted(.relative(presentation: .named).locale(Locale(identifier: "ru_RU"))),
                     summary: summary, formulas: try JSONDecoder().decode([NoteFormula].self, from: formulaData),
                     rawText: rawText, originals: (0..<originalCount).map { folder.appendingPathComponent("\($0).image") },
                     needsSummary: needsSummary ?? false)
+        // Older stores did not record the generator. Protect already finished scans.
+        note.cloudGenerated = cloudGenerated ?? (originalCount > 0 && !note.needsSummary && (!summary.isEmpty || !note.formulas.isEmpty))
+        note.sourceChanged = sourceChanged ?? false
+        note.questions = questionData.flatMap { try? JSONDecoder().decode([ReviewQuestion].self, from: $0) }
+        note.reviewPages = reviewPages ?? []
+        return note
     }
 }
 
@@ -68,10 +82,14 @@ final class NotesRepository: ObservableObject {
             context = nil
             openError = "Не удалось открыть хранилище конспектов."
         }
+        #if DEBUG
         if includeExamples {
             let ids = Set(notes.map(\.id))
             notes.append(contentsOf: Self.examples.filter { !ids.contains($0.id) })
         }
+        #else
+        notes.removeAll { $0.id.isSampleNote }
+        #endif
     }
 
     func addScan(_ pages: [ScannedPage], title customTitle: String = "", subject: String = "Без предмета") throws -> Note {
@@ -81,7 +99,23 @@ final class NotesRepository: ObservableObject {
         let note = Note(title: name.isEmpty ? ScannedPage.suggestedTitle(for: pages) : name, subject: subject, pageCount: pages.count,
                         updatedLabel: "только что", summary: [], formulas: ScanText.formulas(in: pages.map(\.text)), rawText: text,
                         needsSummary: !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        let saved = try insert(note, images: pages.map(\.image))
+        var prepared = note
+        let cloud = pages.compactMap(\.cloud)
+        if !cloud.isEmpty {
+            guard cloud.count == pages.count else { throw RouterError.incomplete }
+            if name.isEmpty, let first = cloud.first, !first.title.isEmpty {
+                prepared.title = first.title
+            }
+            prepared.summary = CloudPage.joinedSummary(cloud)
+            prepared.formulas = cloud.enumerated().flatMap { index, page in
+                page.formulas.map { NoteFormula(text: $0, page: index + 1) }
+            }
+            prepared.questions = CloudPage.questions(from: cloud)
+            prepared.cloudGenerated = true
+            prepared.reviewPages = cloud.indices.filter { cloud[$0].summary.isEmpty }.map { $0 + 1 }
+            prepared.needsSummary = false
+        }
+        let saved = try insertPages(prepared, pages: pages)
         notes.insert(saved, at: 0)
         return saved
     }
@@ -99,14 +133,11 @@ final class NotesRepository: ObservableObject {
         if !name.isEmpty { updated.title = name }
         if textChanged {
             updated.rawText = text
-            let previous = Dictionary(grouping: updated.formulas, by: \.text)
-            updated.formulas = ScanText.formulas(in: [text]).map { formula in
-                let matches = previous[formula.text] ?? []
-                let page = updated.pageCount == 1 ? 1 : (matches.count == 1 ? matches[0].page : 0)
-                return NoteFormula(text: formula.text, page: page)
+            updated.sourceChanged = !updated.summary.isEmpty || !updated.formulas.isEmpty || updated.questions?.isEmpty == false
+            updated.needsSummary = !updated.cloudGenerated && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            if !updated.sourceChanged && !updated.cloudGenerated {
+                updated.formulas = Self.editedFormulas(text, note: updated)
             }
-            updated.summary = []
-            updated.needsSummary = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
         updated.updatedLabel = "только что"
         do {
@@ -116,6 +147,8 @@ final class NotesRepository: ObservableObject {
                 stored.formulaData = try JSONEncoder().encode(updated.formulas)
                 stored.summary = updated.summary
                 stored.needsSummary = updated.needsSummary
+                stored.sourceChanged = updated.sourceChanged
+                stored.cloudGenerated = updated.cloudGenerated
                 stored.updatedAt = .now
             } else {
                 context.insert(try StoredNote(note: updated))
@@ -129,6 +162,15 @@ final class NotesRepository: ObservableObject {
         }
     }
 
+    private static func editedFormulas(_ text: String, note: Note) -> [NoteFormula] {
+        let previous = Dictionary(grouping: note.formulas, by: \.text)
+        return ScanText.formulas(in: [text]).map { formula in
+            let matches = previous[formula.text] ?? []
+            let page = note.pageCount == 1 ? 1 : (matches.count == 1 ? matches[0].page : 0)
+            return NoteFormula(text: formula.text, page: page)
+        }
+    }
+
     func saveSummary(_ summary: [String], for id: UUID, source: String) throws {
         guard let context else { throw CocoaError(.fileWriteUnknown) }
         guard let index = notes.firstIndex(where: { $0.id == id }),
@@ -136,11 +178,19 @@ final class NotesRepository: ObservableObject {
         let descriptor = FetchDescriptor<StoredNote>(predicate: #Predicate { $0.id == id })
         guard let stored = try context.fetch(descriptor).first else { throw CocoaError(.fileWriteUnknown) }
         do {
+            var updated = notes[index]
+            if updated.sourceChanged {
+                updated.formulas = Self.editedFormulas(source, note: updated)
+                stored.formulaData = try JSONEncoder().encode(updated.formulas)
+            }
+            updated.sourceChanged = false
+            updated.summary = summary
+            updated.needsSummary = false
+            stored.sourceChanged = false
             stored.summary = summary
             stored.needsSummary = false
             try context.save()
-            notes[index].summary = summary
-            notes[index].needsSummary = false
+            notes[index] = updated
         } catch {
             context.rollback()
             throw error
@@ -159,14 +209,18 @@ final class NotesRepository: ObservableObject {
     #endif
 
     private func insert(_ note: Note, images: [Data]) throws -> Note {
+        try insertPages(note, pages: images.map { ScannedPage(photo: $0) })
+    }
+
+    private func insertPages(_ note: Note, pages: [ScannedPage]) throws -> Note {
         guard let context else { throw CocoaError(.fileWriteUnknown) }
         var saved = note
         let folder = originals.appendingPathComponent(note.id.uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
         do {
-            saved.originals = try images.enumerated().map { index, image in
+            saved.originals = try pages.enumerated().map { index, page in
                 let url = folder.appendingPathComponent("\(index).image")
-                try image.write(to: url, options: .atomic)
+                try page.storeOriginal(at: url)
                 return url
             }
             context.insert(try StoredNote(note: saved))
@@ -180,6 +234,7 @@ final class NotesRepository: ObservableObject {
     }
 
 
+    #if DEBUG
     static let examples: [Note] = [
         Note(id: UUID(uuidString: "00000000-0000-4000-8000-000000000001")!, title: "Ряды Фурье", subject: "Матанализ", pageCount: 6, updatedLabel: "вчера",
              summary: ["Кусочно-гладкая 2π-периодическая функция раскладывается в тригонометрический ряд.", "В точке разрыва ряд сходится к среднему односторонних пределов.", "Равенство Парсеваля связывает сумму квадратов коэффициентов с интегралом."],
@@ -189,4 +244,5 @@ final class NotesRepository: ObservableObject {
         Note(id: UUID(uuidString: "00000000-0000-4000-8000-000000000003")!, title: "Графы и деревья", subject: "Дискретка", pageCount: 8, updatedLabel: "5 дней назад", summary: ["Дерево — связный граф без циклов.", "В дереве на n вершинах n − 1 ребро."], rawText: "Графы, деревья, вершины и рёбра."),
         Note(id: UUID(uuidString: "00000000-0000-4000-8000-000000000004")!, title: "Пределы функций", subject: "Матанализ", pageCount: 5, updatedLabel: "неделю назад", summary: ["Предел описывает поведение функции вблизи точки."], rawText: "Предел функции и его основные свойства.")
     ]
+    #endif
 }

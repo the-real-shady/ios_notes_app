@@ -5,6 +5,9 @@ options:
     iOS: '17.0'
   createIntermediateGroups: true
 packages:
+  SwiftMath:
+    url: https://github.com/mgriebling/SwiftMath.git
+    exactVersion: 1.8.1
   MLXSwiftLM:
     url: https://github.com/ml-explore/mlx-swift-lm
     exactVersion: 3.33.0
@@ -31,6 +34,7 @@ targets:
     sources:
       - path: Konspekt
     dependencies:
+      - package: SwiftMath
       - package: MLXSwiftLM
         product: MLXLLM
       - package: MLXSwiftLM

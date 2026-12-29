@@ -11,6 +11,7 @@ struct SettingsView: View {
                     .font(AppStyle.heading(34))
                     .foregroundStyle(AppStyle.ink)
                     .accessibilityAddTraits(.isHeader)
+                RouterSettings()
                 appearanceSection
                 modelSection
             }
@@ -18,6 +19,7 @@ struct SettingsView: View {
             .padding(.top, 18)
             .padding(.bottom, 24)
         }
+        .scrollDismissesKeyboard(.interactively)
     }
 
     private var appearanceSection: some View {
