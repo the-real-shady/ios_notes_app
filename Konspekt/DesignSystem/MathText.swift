@@ -17,9 +17,13 @@ struct MathText: View {
                 Image(uiImage: image).renderingMode(.original).resizable()
                     .aspectRatio(contentMode: .fit).frame(maxWidth: image.size.width)
             } else {
-                MathTypesetter.text(source, size: size, display: display, color: color)
+                let text = MathTypesetter.text(source, size: size, display: display, color: color)
                     .fixedSize(horizontal: false, vertical: true)
-                    .lineSpacing(display ? 6 : 2)
+                if #available(iOS 26, *), !display {
+                    text.lineHeight(.exact(points: ceil(size * 1.6)))
+                } else {
+                    text.lineSpacing(display ? 6 : 3)
+                }
             }
         }
         .accessibilityLabel(Text(verbatim: source))
@@ -28,6 +32,8 @@ struct MathText: View {
 
 enum MathTypesetter {
     private static let cache: NSCache<NSString, NSTextAttachment> = {
+        // Configure SwiftMath once, before the first image is rendered.
+        MTLayoutConventions.current = .tex
         let cache = NSCache<NSString, NSTextAttachment>()
         cache.totalCostLimit = 12 * 1024 * 1024
         return cache
@@ -73,13 +79,30 @@ enum MathTypesetter {
         guard !latex.isEmpty, latex.count <= 512, balanced(latex) else { return nil }
         let key = "\(size)|\(display)|\(color)|\(latex)" as NSString
         if let hit = cache.object(forKey: key) { return hit }
-        var math = MathImage(latex: latex, fontSize: size, textColor: color, labelMode: display ? .display : .text)
-        math.contentInsets = UIEdgeInsets(top: 3, left: 1, bottom: 2, right: 1)
-        let (_, image, layout) = math.asImage()
-        guard let image, let layout else { return nil }
+        // SwiftMath enlarges operators even in text mode. Script style avoids
+        // the larger glyph, with a font adjustment to keep the operands legible.
+        let compact = !display && latex.range(
+            of: #"\\(?:int|iint|iiint|oint|sum|prod)(?![a-zA-Z])"#, options: .regularExpression
+        ) != nil
+        var math = MathImage(latex: compact ? #"\scriptstyle "# + latex : latex,
+                             fontSize: compact ? size * 1.45 : size,
+                             textColor: color, labelMode: display ? .display : .text)
+        math.contentInsets = UIEdgeInsets(top: display ? 3 : 1, left: 1, bottom: display ? 2 : 1, right: 1)
+        let (_, bitmap, layout) = math.asImage()
+        guard let bitmap, let layout else { return nil }
+
+        // Scale the baseline with the image. Keep unusually tall expressions
+        // readable even if a nested fraction needs extra space.
+        var image = bitmap
+        let height = size * 1.45
+        if !display, bitmap.size.height > height, let pixels = bitmap.cgImage {
+            let ratio = max(0.8, height / bitmap.size.height)
+            image = UIImage(cgImage: pixels, scale: bitmap.scale / ratio, orientation: .up)
+        }
+        let descent = (layout.descent + math.contentInsets.bottom) * image.size.height / bitmap.size.height
         let item = NSTextAttachment()
         item.image = image
-        item.bounds = CGRect(origin: CGPoint(x: 0, y: -layout.descent - 2), size: image.size)
+        item.bounds = CGRect(origin: CGPoint(x: 0, y: -descent), size: image.size)
         cache.setObject(item, forKey: key, cost: Int(image.size.width * image.size.height * image.scale * image.scale * 4))
         return item
     }

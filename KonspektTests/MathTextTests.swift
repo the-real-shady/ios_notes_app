@@ -4,6 +4,20 @@ import SwiftUI
 
 @MainActor
 final class MathTextTests: XCTestCase {
+    func testInlineMathFitsTextLine() throws {
+        for size: CGFloat in [15, 16, 18, 23] {
+            for latex in [#"\lim_{x \to +\infty} f(x)"#, #"\sum_{n=1}^{\infty} \frac{1}{n^p}"#,
+                          #"\int_1^{+\infty} f(x)\,dx"#, #"\frac{1}{\sqrt{n}}"#] {
+                let inline = try XCTUnwrap(MathTypesetter.attachment(latex, size: size, display: false, color: .black))
+                let block = try XCTUnwrap(MathTypesetter.attachment(latex, size: size, display: true, color: .black))
+                XCTAssertLessThanOrEqual(inline.bounds.height, ceil(size * 1.5), latex)
+                XCTAssertLessThan(inline.bounds.height, block.bounds.height, latex)
+                XCTAssertLessThan(inline.bounds.minY, 0)
+                XCTAssertGreaterThan(inline.bounds.maxY, 0)
+            }
+        }
+    }
+
     func testRussianCases() {
         let source = #"\int_1^{+\infty} \frac{dx}{x^p} = \begin{cases} \text{сходится}, & p > 1 \\ \text{расходится}, & p \le 1 \end{cases}"#
         for display in [true, false] {

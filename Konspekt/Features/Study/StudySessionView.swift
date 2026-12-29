@@ -151,7 +151,6 @@ struct StudySessionView: View {
                     MathText(source: card.answer, size: 18)
                         .font(.system(size: 18))
                         .foregroundStyle(AppStyle.ink)
-                        .lineSpacing(4)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .transition(.opacity.combined(with: .move(edge: .top)))
