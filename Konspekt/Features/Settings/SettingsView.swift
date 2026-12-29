@@ -110,3 +110,50 @@ struct SettingsView: View {
         }
     }
 }
+
+struct WelcomeView: View {
+    var finish: () -> Void
+    @State private var setup = false
+    @AppStorage("cloudScan") private var cloud = false
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    Image(systemName: "books.vertical.fill")
+                        .font(.system(size: 36)).foregroundStyle(.white)
+                        .frame(width: 76, height: 76).background(AppStyle.solidBlue, in: RoundedRectangle(cornerRadius: 20))
+                    Text("Первый конспект").font(AppStyle.heading(34))
+                    step("doc.viewfinder", "Добавьте страницы", "Снимите их камерой или выберите фото по порядку.")
+                    step("text.viewfinder", "Проверьте текст", "На устройстве можно распознать и исправить текст. Для тезисов скачайте модель в настройках или подключите облако.")
+                    step("rectangle.stack", "Повторяйте по карточкам", "Откройте «Главное» и создайте набор. Следующее занятие появится в разделе «Учить».")
+                    if setup { RouterSettings().id("router").onAppear { proxy.scrollTo("router", anchor: .bottom) } }
+                }.padding(24)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .safeAreaInset(edge: .bottom) {
+                VStack(spacing: 12) {
+                    Button(action: finish) {
+                        Text(cloud ? "Продолжить" : "Начать на устройстве")
+                            .font(.headline).frame(maxWidth: .infinity, minHeight: 40).foregroundStyle(.white)
+                    }
+                    .buttonStyle(.borderedProminent).tint(AppStyle.solidBlue)
+                    if !setup {
+                        Button("Подключить облако") { setup = true }.frame(minHeight: 44)
+                    }
+                }.padding(.horizontal, 24).padding(.vertical, 12).background(AppStyle.background)
+            }
+        }
+        .foregroundStyle(AppStyle.ink).background(AppStyle.background)
+    }
+
+    private func step(_ symbol: String, _ title: String, _ body: String) -> some View {
+        HStack(alignment: .top, spacing: 14) {
+            Image(systemName: symbol).frame(width: 26).foregroundStyle(AppStyle.blue)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(title).font(.headline)
+                Text(body).font(.subheadline).foregroundStyle(AppStyle.secondary)
+            }
+        }
+    }
+}

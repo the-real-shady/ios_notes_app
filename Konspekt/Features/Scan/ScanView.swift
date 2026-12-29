@@ -4,10 +4,9 @@ import VisionKit
 
 struct ScanView: View {
     @ObservedObject var model: LocalModelSession
-    #if DEBUG
     var source: Note? = nil
-    #endif
-    var onSave: ([ScannedPage], String) throws -> Void
+    var subjects: [String] = []
+    var onSave: ([ScannedPage], String, String) throws -> Void
     @StateObject private var viewModel = ScanViewModel()
     @State private var photos: [PhotosPickerItem] = []
     @State private var preview: ScannedPage?
@@ -24,16 +23,12 @@ struct ScanView: View {
 
     private var draftFolder: URL {
         let root = URL.applicationSupportDirectory.appendingPathComponent("ScanDrafts", isDirectory: true)
-        #if DEBUG
         if let source { return root.appendingPathComponent(source.id.uuidString) }
-        #endif
         return root.appendingPathComponent("new")
     }
 
     private var scanTitle: String {
-        #if DEBUG
         if let source { return source.title }
-        #endif
         return "Новый конспект"
     }
 
@@ -42,6 +37,10 @@ struct ScanView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     Text(scanTitle).font(AppStyle.heading(28)).accessibilityAddTraits(.isHeader)
+                    if !viewModel.pages.isEmpty && !viewModel.draftUnavailable {
+                        SubjectField(selection: $viewModel.subject, subjects: subjects)
+                            .disabled(viewModel.isImporting)
+                    }
                     if viewModel.draftUnavailable {
                         Button("Удалить повреждённый черновик", role: .destructive) { confirmClose = true }
                     } else if viewModel.pages.isEmpty {
@@ -207,12 +206,15 @@ struct ScanView: View {
                     }
                 }
             }
+            #endif
             if let source {
                 if viewModel.pages.isEmpty {
+                    viewModel.subject = source.subject
                     await viewModel.addPages(count: source.originals.count) { try Data(contentsOf: source.originals[$0]) }
                 }
                 return
             }
+            #if DEBUG
             await DebugOCR.runSample(into: viewModel, save: save)
             if ProcessInfo.processInfo.arguments.contains("--review-block") { editing = viewModel.pages.first }
             #endif
@@ -303,7 +305,7 @@ struct ScanView: View {
             do {
                 let pages = try await viewModel.cloudPages()
                 try Task.checkCancellation()
-                try onSave(pages, viewModel.title)
+                try onSave(pages, viewModel.title, viewModel.subject)
                 try? viewModel.clearDraft()
             } catch {
                 guard !Task.isCancelled else { return }
@@ -366,7 +368,7 @@ struct ScanView: View {
     private func save() {
         guard !viewModel.pages.isEmpty, !viewModel.isImporting, viewModel.pendingCount == 0 else { return }
         do {
-            try onSave(viewModel.pages, viewModel.title)
+            try onSave(viewModel.pages, viewModel.title, viewModel.subject)
             try? viewModel.clearDraft()
         } catch {
             viewModel.error = "Не удалось сохранить конспект. Проверьте свободное место и попробуйте ещё раз."

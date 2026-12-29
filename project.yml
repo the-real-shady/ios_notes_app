@@ -50,6 +50,7 @@ targets:
     settings:
       configs:
         Release:
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: '$(inherited) $(KONSPEKT_DEMO)'
           EXCLUDED_SOURCE_FILE_NAMES: '$(inherited) $(SRCROOT)/Konspekt/Debug/* OCRBenchmark*'
       base:
         PRODUCT_BUNDLE_IDENTIFIER: online.nandt.konspekt

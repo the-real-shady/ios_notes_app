@@ -96,12 +96,14 @@ final class ScanViewModel: ObservableObject {
     @Published private(set) var recognizing = false
     var pendingCount: Int { pages.filter(\.needsOCR).count }
     @Published var title = ""
+    @Published var subject = ""
     @Published var error: String?
 
     private struct Draft: Codable {
         let ids: [UUID]
         let completed: [UUID: CloudPage]
         let title: String
+        var subject: String?
     }
 
     private var draftFolder: URL?
@@ -128,6 +130,7 @@ final class ScanViewModel: ObservableObject {
             savedIDs = ids
             completed = draft.completed
             title = draft.title
+            subject = draft.subject ?? ""
         } catch {
             draftUnavailable = true
             self.error = "Не удалось открыть черновик."
@@ -142,7 +145,7 @@ final class ScanViewModel: ObservableObject {
         for page in pages where !savedIDs.contains(page.id) {
             try page.storeOriginal(at: folder.appendingPathComponent(page.id.uuidString))
         }
-        let draft = Draft(ids: ids, completed: completed, title: title)
+        let draft = Draft(ids: ids, completed: completed, title: title, subject: subject)
         try JSONEncoder().encode(draft).write(to: manifest, options: [.atomic, .completeFileProtection])
         for removed in savedIDs.subtracting(ids) {
             try? FileManager.default.removeItem(at: folder.appendingPathComponent(removed.uuidString))

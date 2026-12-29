@@ -4,9 +4,7 @@ struct LibraryView: View {
     @ObservedObject var repository: NotesRepository
     @ObservedObject var model: LocalModelSession
     let openNote: (UUID) -> Void
-    #if DEBUG
     @State private var demoPhoto: Note?
-    #endif
     @StateObject private var viewModel = LibraryViewModel()
     private let columns = [GridItem(.flexible(), spacing: 14, alignment: .top), GridItem(.flexible(), spacing: 14, alignment: .top)]
 
@@ -33,8 +31,7 @@ struct LibraryView: View {
                 } else {
                     LazyVGrid(columns: columns, spacing: 20) {
                         ForEach(notes) { note in
-                            #if DEBUG
-                            if DebugOCR.DemoPhoto.allCases.contains(where: { $0.id == note.id }) {
+                            if isDemoSource(note) {
                                 Button { demoPhoto = note } label: {
                                     NoteCard(note: note)
                                         .overlay(alignment: .topLeading) {
@@ -46,9 +43,6 @@ struct LibraryView: View {
                             } else {
                                 noteLink(note)
                             }
-                            #else
-                            noteLink(note)
-                            #endif
                         }
                     }
                 }
@@ -56,14 +50,19 @@ struct LibraryView: View {
             .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 20)
         }
         .scrollDismissesKeyboard(.interactively)
-        #if DEBUG
+        .onChange(of: repository.subjects) { _, subjects in
+            if let selected = viewModel.selectedSubject, !subjects.contains(selected) {
+                viewModel.selectedSubject = nil
+            }
+        }
         .sheet(item: $demoPhoto) { photo in
-            ScanView(model: model, source: photo) { pages, title in
-                let saved = try repository.addScan(pages, title: title, subject: photo.subject)
+            ScanView(model: model, source: photo, subjects: repository.subjects) { pages, title, subject in
+                let saved = try repository.addScan(pages, title: title, subject: subject)
                 demoPhoto = nil
                 openNote(saved.id)
             }
         }
+        #if DEBUG
         .task {
             let args = ProcessInfo.processInfo.arguments
             if args.contains("--demo-library") { viewModel.selectedSubject = "Демо" }
@@ -76,6 +75,13 @@ struct LibraryView: View {
             Button("Сначала новые") { viewModel.newestFirst = true }
             Button("Сначала старые") { viewModel.newestFirst = false }
         }
+    }
+
+    private func isDemoSource(_ note: Note) -> Bool {
+        #if DEBUG
+        if DebugOCR.DemoPhoto.allCases.contains(where: { $0.id == note.id }) { return true }
+        #endif
+        return DemoLibrary.isSource(note.id)
     }
 
     private func noteLink(_ note: Note) -> some View {
@@ -171,5 +177,33 @@ struct NoteThumbnail: View {
     }
     private func line(_ factor: CGFloat, _ color: Color) -> some View {
         GeometryReader { proxy in Capsule().fill(color).frame(width: proxy.size.width * factor, height: 4) }.frame(height: 4)
+    }
+}
+
+struct SubjectField: View {
+    @Binding var selection: String
+    let subjects: [String]
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "folder").foregroundStyle(AppStyle.blue)
+            TextField("Предмет", text: $selection)
+                .textInputAutocapitalization(.sentences).submitLabel(.done).accessibilityLabel("Предмет")
+            if !selection.isEmpty {
+                Button { selection = "" } label: { Image(systemName: "xmark.circle.fill") }
+                    .foregroundStyle(AppStyle.secondary).accessibilityLabel("Очистить предмет")
+            }
+            if !subjects.isEmpty {
+                Menu {
+                    ForEach(subjects, id: \.self) { subject in
+                        Button(subject) { selection = subject }
+                    }
+                } label: {
+                    Image(systemName: "chevron.down").frame(width: 44, height: 44)
+                }.accessibilityLabel("Выбрать предмет")
+            }
+        }
+        .padding(.leading, 14).padding(.trailing, subjects.isEmpty ? 14 : 4)
+        .frame(minHeight: 48).surface(14)
     }
 }

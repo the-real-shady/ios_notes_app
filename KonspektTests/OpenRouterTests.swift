@@ -324,3 +324,74 @@ extension OpenRouterTests {
         ] { XCTAssertFalse(SeriesCheck.mismatchedIndex(valid), valid) }
     }
 }
+
+extension OpenRouterTests {
+    func testEditedCloudNoteAndDeckLifecycle() async throws {
+        let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let notes = NotesRepository(directory: root, includeExamples: false)
+        let study = StudyRepository(directory: root, includeExamples: false)
+        let kept = ReviewQuestion(question: "Что такое ряд?", answer: "Сумма членов последовательности.")
+        let old = ReviewQuestion(question: "Старый вопрос", answer: "Старый ответ")
+        let fresh = ReviewQuestion(question: "Новый вопрос", answer: "Новый ответ")
+        var page = ScannedPage(image: Data([1, 2]), text: "Исходная запись")
+        page.cloud = CloudPage(title: "Ряды", text: page.text, summary: ["Было"], formulas: ["a_n"], cards: [kept, old])
+        let note = try notes.addScan([page], subject: " Матан  ")
+        XCTAssertEqual(note.subject, "Матан")
+        let deck = try study.createDeck(for: note)
+        _ = try XCTUnwrap(study.answer(cardID: deck.cards[0].id, grade: .good))
+        try notes.updateText("Исправление", for: note.id, title: "Тема", subject: " Анализ ")
+        let edited = try XCTUnwrap(notes.note(id: note.id))
+        XCTAssertTrue(edited.sourceChanged)
+        try study.sync(edited)
+        XCTAssertEqual(study.deck(id: deck.id)?.topic, "Анализ")
+        do {
+            try await notes.regenerate(note.id) { _ in throw RouterError.status(429) }
+            XCTFail("Ошибка запроса")
+        } catch { XCTAssertEqual(error as? RouterError, .status(429)) }
+        XCTAssertEqual(notes.note(id: note.id), edited)
+        try await notes.regenerate(note.id) { text in
+            XCTAssertEqual(text, "Исправление")
+            return CloudPage(title: "Не менять", text: "", summary: ["Стало"], formulas: ["b_n"], cards: [kept, fresh])
+        }
+        let result = try XCTUnwrap(notes.note(id: note.id))
+        XCTAssertEqual(result.rawText, "Исправление")
+        XCTAssertEqual(result.title, "Тема")
+        XCTAssertFalse(result.sourceChanged)
+        try study.sync(result, replaceCards: true)
+        let saved = try XCTUnwrap(NotesRepository(directory: root, includeExamples: false).note(id: note.id))
+        XCTAssertEqual(saved.subject, "Анализ")
+        XCTAssertEqual(saved.summary, ["Стало"])
+        XCTAssertEqual(saved.formulas.first?.text, "b_n")
+        XCTAssertEqual(saved.questions, [kept, fresh])
+        let updated = try XCTUnwrap(StudyRepository(directory: root, includeExamples: false).deck(id: deck.id))
+        XCTAssertEqual(updated.cards.map(\.question), [kept.question, fresh.question])
+        XCTAssertEqual(updated.cards[0].progress.answerCount, 1)
+        XCTAssertEqual(updated.cards[1].progress.answerCount, 0)
+        try study.delete(deck.id)
+        XCTAssertTrue(StudyRepository(directory: root, includeExamples: false).decks.isEmpty)
+        let recreated = try study.createDeck(for: saved)
+        try notes.delete(note.id)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: saved.originals[0].path))
+        XCTAssertTrue(NotesRepository(directory: root, includeExamples: false).notes.isEmpty)
+        XCTAssertEqual(study.deck(id: recreated.id)?.cards.count, 2)
+    }
+
+    func testSubjectDraftAndTextOnlyRefresh() async throws {
+        let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let vm = ScanViewModel()
+        vm.openDraft(in: root)
+        vm.subject = "Топология"
+        let photo = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).image { _ in }.pngData()!
+        await vm.addPages(count: 1) { _ in photo }
+        try vm.saveDraft()
+        let next = ScanViewModel()
+        next.openDraft(in: root)
+        XCTAssertEqual(next.subject, vm.subject)
+        let request = try OpenRouter.regenerationRequest(text: "Edited note", key: "test")
+        let body = String(decoding: try XCTUnwrap(request.httpBody), as: UTF8.self)
+        XCTAssertTrue(body.contains("Edited note"))
+        XCTAssertFalse(body.contains("image_url"))
+    }
+}

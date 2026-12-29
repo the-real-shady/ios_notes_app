@@ -4,6 +4,8 @@ struct DeckDetailView: View {
     let deckID: UUID
     @ObservedObject var repository: StudyRepository
     @Environment(\.dismiss) private var dismiss
+    @State private var confirmDelete = false
+    @State private var deleteFailed = false
     @State private var filter: CardFilter = .all
     @State private var expandedCardID: UUID?
 
@@ -56,6 +58,16 @@ struct DeckDetailView: View {
         HStack {
             CircleIconButton(symbol: "chevron.left", label: "Назад") { dismiss() }
             Spacer()
+            CircleIconButton(symbol: "trash", label: "Удалить набор") { confirmDelete = true }
+                .confirmationDialog("Удалить набор карточек?", isPresented: $confirmDelete, titleVisibility: .visible) {
+                    Button("Удалить набор", role: .destructive) {
+                        do {
+                            try repository.delete(deckID)
+                            dismiss()
+                        } catch { deleteFailed = true }
+                    }
+                } message: { Text("Карточки и история повторений будут удалены. Конспект останется в библиотеке.") }
+                .alert("Не удалось удалить набор", isPresented: $deleteFailed) { Button("Закрыть", role: .cancel) {} }
         }
     }
 

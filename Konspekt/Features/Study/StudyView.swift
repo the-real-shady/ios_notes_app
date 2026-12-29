@@ -35,6 +35,11 @@ struct StudyView: View {
             .padding(.bottom, 24)
         }
         .scrollDismissesKeyboard(.interactively)
+        .onChange(of: study.decks) { _, decks in
+            if let topic = viewModel.selectedTopic, !decks.contains(where: { $0.topic == topic }) {
+                viewModel.selectedTopic = nil
+            }
+        }
     }
 
     private var header: some View {

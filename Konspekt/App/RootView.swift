@@ -39,6 +39,10 @@ private final class RootServices: ObservableObject {
         repository = NotesRepository()
         #endif
         study = StudyRepository()
+        #if DEMO
+        do { try DemoLibrary.install(notes: repository, study: study) }
+        catch { repository.openError = error.localizedDescription }
+        #endif
         model = LocalModelSession()
         modelManager = LocalModelViewModel(model: model)
         summaryQueue = SummaryQueue(repository: repository, model: model)
@@ -53,6 +57,8 @@ private struct RootContent: View {
     @ObservedObject var summaryQueue: SummaryQueue
     @Environment(\.scenePhase) private var scenePhase
     @State private var selection: AppTab = .library
+    @AppStorage("introComplete") private var introComplete = false
+    @State private var showIntro = false
     @State private var showScan = false
     @State private var showModels = false
     @State private var path = NavigationPath()
@@ -85,9 +91,23 @@ private struct RootContent: View {
                 StudySessionView(route: route, repository: study)
             }
         }
+        .onAppear {
+            guard !introComplete else { return }
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("--konspekt") || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return }
+            #endif
+            if repository.notes.isEmpty && RouterKey.read() == nil { showIntro = true }
+            else { introComplete = true }
+        }
+        .fullScreenCover(isPresented: $showIntro) {
+            WelcomeView {
+                introComplete = true
+                showIntro = false
+            }
+        }
         .sheet(isPresented: $showScan) {
-            ScanView(model: model) { pages, title in
-                let note = try repository.addScan(pages, title: title)
+            ScanView(model: model, subjects: repository.subjects) { pages, title, subject in
+                let note = try repository.addScan(pages, title: title, subject: subject)
                 #if DEBUG
                 DebugOCR.logSavedScan(note)
                 #endif

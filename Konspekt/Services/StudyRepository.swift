@@ -194,6 +194,56 @@ final class StudyRepository: ObservableObject {
         }
     }
 
+    func delete(_ id: UUID) throws {
+        guard let context else { throw CocoaError(.fileWriteUnknown) }
+        do {
+            let cards = FetchDescriptor<StoredStudyCard>(predicate: #Predicate { $0.deckID == id })
+            for card in try context.fetch(cards) { context.delete(card) }
+            let query = FetchDescriptor<StoredStudyDeck>(predicate: #Predicate { $0.id == id })
+            for deck in try context.fetch(query) { context.delete(deck) }
+            try context.save()
+            decks.removeAll { $0.id == id }
+        } catch {
+            context.rollback()
+            throw error
+        }
+    }
+
+    func sync(_ note: Note, replaceCards: Bool = false) throws {
+        guard let index = decks.firstIndex(where: { $0.noteID == note.id }) else { return }
+        guard let context else { throw CocoaError(.fileWriteUnknown) }
+        var deck = decks[index]
+        let id = deck.id
+        guard let stored = try context.fetch(FetchDescriptor<StoredStudyDeck>(predicate: #Predicate { $0.id == id })).first
+        else { throw CocoaError(.fileNoSuchFile) }
+        do {
+            stored.title = note.title
+            stored.topic = note.subject
+            deck.title = note.title
+            deck.topic = note.subject
+            let fresh = replaceCards ? Self.cards(for: note) : []
+            if !fresh.isEmpty {
+                let query = FetchDescriptor<StoredStudyCard>(predicate: #Predicate { $0.deckID == id })
+                var old = try context.fetch(query)
+                deck.cards = fresh.enumerated().map { position, card in
+                    if let match = old.firstIndex(where: { $0.question == card.question && $0.answer == card.answer }) {
+                        let retained = old.remove(at: match)
+                        retained.position = position
+                        return retained.card()
+                    }
+                    context.insert(StoredStudyCard(card: card, deckID: id, position: position))
+                    return card
+                }
+                for card in old { context.delete(card) }
+            }
+            try context.save()
+            decks[index] = deck
+        } catch {
+            context.rollback()
+            throw error
+        }
+    }
+
     func deck(id: UUID) -> CardDeck? {
         decks.first { $0.id == id }
     }

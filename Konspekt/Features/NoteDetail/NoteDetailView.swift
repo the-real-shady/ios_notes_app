@@ -13,6 +13,11 @@ struct NoteDetailView: View {
     #if DEBUG
     @State private var clicks: CLIClickObserver?
     #endif
+    @AppStorage("cloudScan") private var cloudScan = false
+    @State private var confirmDelete = false
+    @State private var confirmRefresh = false
+    @State private var refresh: Task<Void, Never>?
+    @State private var failure: String?
     @State private var saveFailed = false
     @State private var confirmDiscard = false
     @State private var openedPhoto: OpenedPhoto?
@@ -24,6 +29,12 @@ struct NoteDetailView: View {
             else { ContentUnavailableView("Конспект не найден", systemImage: "doc.questionmark") }
         }
         .background(AppStyle.background.ignoresSafeArea())
+        .onDisappear { refresh?.cancel() }
+        .alert("Не удалось выполнить действие", isPresented: Binding(
+            get: { failure != nil }, set: { if !$0 { failure = nil } }
+        )) {
+            Button("Закрыть", role: .cancel) {}
+        } message: { Text(failure ?? "") }
         .toolbar(.hidden, for: .navigationBar)
         .navigationDestination(item: $newDeck) { route in
             DeckDetailView(deckID: route.deckID, repository: study)
@@ -67,6 +78,7 @@ struct NoteDetailView: View {
     }
 
     private func edit(_ note: Note) {
+        viewModel.draftSubject = note.subject
         viewModel.draftTitle = note.title
         viewModel.draftText = note.rawText
         viewModel.showEdit = true
@@ -88,7 +100,33 @@ struct NoteDetailView: View {
                         .frame(minHeight: 44)
                         .padding(.horizontal, 8)
                     }
-                    CircleIconButton(symbol: "pencil", label: "Изменить конспект") { edit(note) }
+                    Menu {
+                        Button("Изменить", systemImage: "pencil") { edit(note) }
+                        if note.cloudGenerated {
+                            Button("Обновить по тексту", systemImage: "arrow.clockwise") { confirmRefresh = true }
+                                .disabled(!canRefresh(note))
+                        }
+                        Button("Удалить конспект", systemImage: "trash", role: .destructive) { confirmDelete = true }
+                    } label: {
+                        Image(systemName: "ellipsis").frame(width: 44, height: 44)
+                            .background(AppStyle.surface, in: Circle()).overlay(Circle().stroke(AppStyle.border))
+                    }
+                    .accessibilityLabel("Действия с конспектом")
+                    .disabled(refresh != nil)
+                    .confirmationDialog("Удалить конспект?", isPresented: $confirmDelete, titleVisibility: .visible) {
+                        Button("Удалить конспект", role: .destructive) {
+                            do {
+                                try repository.delete(note.id)
+                                summaryQueue.clearError(for: note.id)
+                                dismiss()
+                            } catch { failure = error.localizedDescription }
+                        }
+                    } message: { Text("Текст и фотографии будут удалены. Созданные карточки останутся в разделе «Учить».") }
+                    .confirmationDialog("Обновить конспект?", isPresented: $confirmRefresh, titleVisibility: .visible) {
+                        Button("Обновить по тексту") { regenerate(note) }
+                    } message: {
+                        Text("В облако отправится текущий текст без фотографий. Обновятся тезисы, формулы и карточки. Прогресс сохранится у совпавших карточек.")
+                    }
                 }
                 .padding(.horizontal, 20).padding(.vertical, 6)
                 ScrollView {
@@ -124,6 +162,7 @@ struct NoteDetailView: View {
                     Text("Название").font(.subheadline.bold())
                     TextField("Название конспекта", text: $viewModel.draftTitle)
                         .textFieldStyle(.roundedBorder)
+                    SubjectField(selection: $viewModel.draftSubject, subjects: repository.subjects)
                     Text("Текст").font(.subheadline.bold())
                     TextEditor(text: $viewModel.draftText)
                 }
@@ -140,7 +179,9 @@ struct NoteDetailView: View {
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Сохранить") {
                             do {
-                                try repository.updateText(viewModel.draftText, for: note.id, title: viewModel.draftTitle)
+                                try repository.updateText(viewModel.draftText, for: note.id, title: viewModel.draftTitle,
+                                                          subject: viewModel.draftSubject)
+                                if let saved = repository.note(id: note.id) { try study.sync(saved) }
                                 if note.rawText != viewModel.draftText { summaryQueue.clearError(for: note.id) }
                                 viewModel.showEdit = false
                             } catch {
@@ -204,11 +245,47 @@ struct NoteDetailView: View {
         .padding(16).frame(maxWidth: .infinity, alignment: .leading).surface()
     }
 
+    private func canRefresh(_ note: Note) -> Bool {
+        cloudScan && !note.rawText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func regenerate(_ note: Note) {
+        guard refresh == nil, canRefresh(note) else { return }
+        refresh = Task {
+            defer { refresh = nil }
+            do {
+                try await repository.regenerate(note.id)
+                if let updated = repository.note(id: note.id) {
+                    try study.sync(updated, replaceCards: true)
+                    viewModel.section = .structure
+                }
+            } catch {
+                if !Task.isCancelled { failure = error.localizedDescription }
+            }
+        }
+    }
+
     private func structure(_ note: Note) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            if note.sourceChanged {
-                Label("Текст изменён. Здесь показана предыдущая версия.", systemImage: "clock")
-                    .font(.subheadline).foregroundStyle(AppStyle.secondary)
+            if refresh != nil {
+                HStack {
+                    ProgressView("Обновляем конспект")
+                    Spacer()
+                    Button("Отменить") { refresh?.cancel() }
+                }
+            } else if note.sourceChanged {
+                VStack(alignment: .leading, spacing: 10) {
+                    Label("Текст изменён. Здесь показана предыдущая версия.", systemImage: "clock")
+                        .font(.subheadline).foregroundStyle(AppStyle.secondary)
+                    if note.cloudGenerated {
+                        if canRefresh(note) {
+                            Button("Обновить по тексту", systemImage: "arrow.clockwise") { confirmRefresh = true }
+                        } else {
+                            Text(cloudScan ? "Добавьте текст для обновления." : "Включите облачную обработку в настройках.")
+                                .font(.footnote)
+                        }
+                    }
+                }.padding(16).surface()
             }
             if !note.reviewPages.isEmpty {
                 Text("Без тезисов").font(.headline)
